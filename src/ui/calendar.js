@@ -547,6 +547,7 @@
                     ongoing: ul.querySelector('[data-group-list="ongoing"]'),
                     feature: ul.querySelector('[data-group-list="feature"]'),
                     past: ul.querySelector('[data-group-list="past"]'),
+                    done: ul.querySelector('[data-group-list="done"]'),
                 };
             }
 
@@ -576,7 +577,7 @@
                     const fallback = Number.isFinite(start) ? start : Number(li.dataset.endUtc || '');
                     const end = Number(li.dataset.endUtc || fallback || '');
                     if (li.dataset.completed === '1') {
-                        appendEventToGroup(ul, li, 'past');
+                        appendEventToGroup(ul, li, 'done');
                         continue;
                     }
                     const status = getEventStatus(start, end, now);
@@ -880,6 +881,7 @@
 
                     [MSG.SCHEDULED_ICS_IMPORT_FINISHED]: () => {
                         scheduledIcsImportRunning = false;
+                        $grid()?.classList.remove('mc-importing');
                         renderToolbar();
                     },
 
@@ -1057,6 +1059,7 @@
                     const btnRunImport = button('⇩', 'Run scheduled ICS import now', () => {
                         if (scheduledIcsImportRunning) return;
                         scheduledIcsImportRunning = true;
+                        $grid()?.classList.add('mc-importing');
                         renderToolbar();
                         postToPlugin({name: MSG.RUN_SCHEDULED_ICS_IMPORT});
                     });
@@ -1382,6 +1385,8 @@
                 }
 
                 const isGrouped = getDayEventsViewMode() === 'grouped';
+                const doneSection = createGroupSection('Done', 'done');
+                const doneList = doneSection.querySelector('.mc-day-events-group-list');
                 if (isGrouped) {
                     ul.appendChild(createGroupSection('Ongoing', 'ongoing'));
                     ul.appendChild(createGroupSection('Feature', 'feature'));
@@ -1448,8 +1453,10 @@
                     li.dataset.endUtc = String(slice.endUtc ?? slice.startUtc);
                     if (isCompleted) li.dataset.completed = '1';
 
-                    if (isGrouped) {
-                        const status = isCompleted ? 'past' : getEventStatus(slice.startUtc, slice.endUtc ?? slice.startUtc, Date.now());
+                    if (isCompleted) {
+                        doneList.appendChild(li);
+                    } else if (isGrouped) {
+                        const status = getEventStatus(slice.startUtc, slice.endUtc ?? slice.startUtc, Date.now());
                         appendEventToGroup(ul, li, status);
                     } else {
                         ul.appendChild(li);
@@ -1457,6 +1464,8 @@
 
                     // log('DAY ev.title=', ev.title, 'ev.tz=', ev.tz, 'startUtc=', ev.startUtc);
                 }
+
+                if (doneList.childElementCount > 0) ul.appendChild(doneSection);
 
                 updateGroupedSectionVisibility(ul);
                 updateDayNowTimelineDot();

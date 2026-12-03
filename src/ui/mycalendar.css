@@ -222,7 +222,8 @@ select::-webkit-scrollbar-thumb:hover,
 }
 
 /* Show loader when grid is loading */
-#mc-grid.mc-loading .mc-grid-loader {
+#mc-grid.mc-loading .mc-grid-loader,
+#mc-grid.mc-importing .mc-grid-loader {
     display: flex;
 }
 
@@ -531,7 +532,8 @@ select::-webkit-scrollbar-thumb:hover,
     padding: 0;
 }
 
-.mc-day-events-group + .mc-day-events-group {
+.mc-day-events-group + .mc-day-events-group,
+.mc-event + .mc-day-events-group {
     margin-top: 8px;
 }
 
