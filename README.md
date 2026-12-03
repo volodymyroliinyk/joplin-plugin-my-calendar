@@ -296,6 +296,6 @@ See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
 ## License
 
-Copyright (c) 2024-2026 Volodymyr Oliinyk.
+Copyright (c) 2025-2026 Volodymyr Oliinyk.
 
 Licensed under the [MIT License](LICENSE).

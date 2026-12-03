@@ -183,12 +183,12 @@ describe('calendar.js timeline settings', () => {
         expect(document.querySelectorAll('.mc-events-timeline-now-line').length).toBe(1);
     });
 
-    test('grouped day events mode keeps completed future todo in Past', () => {
+    test.each(['single', 'grouped'])('%s day events mode keeps completed future todo in Done', (dayEventsViewMode) => {
         loadScript();
 
         const now = new Date('2025-01-01T12:00:00Z').getTime();
 
-        sendSettings({showEventTimeline: true, dayEventsViewMode: 'grouped', dayEventsRefreshMinutes: 1});
+        sendSettings({showEventTimeline: true, dayEventsViewMode, dayEventsRefreshMinutes: 1});
         sendRangeEvents([
             {
                 id: 'e-completed',
@@ -203,15 +203,54 @@ describe('calendar.js timeline settings', () => {
         ]);
 
         const past = document.querySelector('[data-group-list="past"]');
+        const done = document.querySelector('[data-group-list="done"]');
         const feature = document.querySelector('[data-group-list="feature"]');
         const li = document.querySelector('.mc-event') as HTMLElement | null;
 
-        expect(past?.textContent || '').toContain('Completed future todo');
+        expect(done?.textContent || '').toContain('Completed future todo');
+        expect(past?.textContent || '').not.toContain('Completed future todo');
         expect(feature?.textContent || '').not.toContain('Completed future todo');
         expect(li?.classList.contains('mc-event-past')).toBe(true);
         expect(li?.querySelector('.mc-completed-icon svg')).toBeTruthy();
         expect(li?.querySelector('.mc-completed-icon')?.getAttribute('aria-label')).toBe('Completed todo');
         expect(li?.querySelector('.mc-alarm-icon')).toBeNull();
+
+        jest.advanceTimersByTime(16 * 60 * 1000);
+        expect(document.querySelector('[data-group-list="done"] .mc-event')).toBe(li);
+        expect(document.querySelector('#mc-events-list')?.lastElementChild?.getAttribute('data-group')).toBe('done');
+    });
+
+    test.each(['single', 'grouped'])('%s mode puts Done last and removes it when tasks are reopened', (dayEventsViewMode) => {
+        loadScript();
+        sendSettings({showEventTimeline: false, dayEventsViewMode});
+        const now = Date.now();
+        const events = [
+            {id: 'done-past', title: 'Done past', startUtc: now - 3600000, endUtc: now - 1800000, is_todo: 1, is_completed: 1},
+            {id: 'done-ongoing', title: 'Done ongoing', startUtc: now - 60000, endUtc: now + 60000, is_todo: 1, todo_completed: now},
+            {id: 'open-todo', title: 'Open task', startUtc: now + 60000, endUtc: now + 120000, is_todo: 1},
+            {id: 'regular', title: 'Regular event', startUtc: now + 120000, endUtc: now + 180000, is_completed: 1},
+        ];
+        sendRangeEvents(events);
+
+        const list = document.getElementById('mc-events-list')!;
+        expect(list.lastElementChild?.getAttribute('data-group')).toBe('done');
+        expect(Array.from(list.querySelectorAll('[data-group-list="done"] .mc-title')).map(el => el.textContent))
+            .toEqual(['Done past', 'Done ongoing']);
+        expect(list.querySelectorAll('.mc-event')).toHaveLength(4);
+        expect(list.querySelector('[data-group-list="done"]')?.textContent).not.toContain('Open task');
+        expect(list.querySelector('[data-group-list="done"]')?.textContent).not.toContain('Regular event');
+
+        // Switching modes preserves Done at the bottom without another backend response.
+        sendSettings({dayEventsViewMode: dayEventsViewMode === 'single' ? 'grouped' : 'single'});
+        expect(list.lastElementChild?.getAttribute('data-group')).toBe('done');
+        expect(list.querySelectorAll('[data-group-list="done"] .mc-event')).toHaveLength(2);
+
+        sendRangeEvents(events.map(event => ({...event, is_completed: 0, todo_completed: 0})));
+        expect(list.querySelector('[data-group="done"]')).toBeNull();
+        expect(list.querySelectorAll('.mc-event')).toHaveLength(4);
+
+        sendRangeEvents([]);
+        expect(list.querySelector('[data-group="done"]')).toBeNull();
     });
 
     test('grouped mode updates event section over time even when event timeline is hidden', () => {

@@ -310,7 +310,7 @@ describe('src/ui/calendar.js', () => {
         expect(calls[0][0]).toEqual({name: 'clearEventsCache'});
     });
 
-    test('desktop toolbar manual scheduled-import button disables until completion', () => {
+    test.each([undefined, 'Import failed'])('manual scheduled import shows loading until completion (error: %s)', (error) => {
         const {getOnMessageCb, postMessage} = installWebviewApi();
         loadCalendarJsFresh();
         sendPluginMessage(getOnMessageCb, {
@@ -326,8 +326,18 @@ describe('src/ui/calendar.js', () => {
         expect(postMessage).toHaveBeenCalledWith({name: 'runScheduledIcsImport'});
         btn = document.querySelector('#mc-toolbar button[title="Run scheduled ICS import now"]') as HTMLButtonElement;
         expect(btn.disabled).toBe(true);
+        const grid = document.getElementById('mc-grid')!;
+        expect(grid.classList.contains('mc-importing')).toBe(true);
+        expect(grid.querySelector('.mc-grid-loader .mc-grid-spinner')).not.toBeNull();
 
-        sendPluginMessage(getOnMessageCb, {name: 'scheduledIcsImportFinished'});
+        // Intermediate refreshes must not hide the active import indicator.
+        sendPluginMessage(getOnMessageCb, {name: 'redrawMonth'});
+        sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events: []});
+        expect(grid.classList.contains('mc-loading')).toBe(false);
+        expect(grid.classList.contains('mc-importing')).toBe(true);
+
+        sendPluginMessage(getOnMessageCb, {name: 'scheduledIcsImportFinished', error});
+        expect(grid.classList.contains('mc-importing')).toBe(false);
         btn = document.querySelector('#mc-toolbar button[title="Run scheduled ICS import now"]') as HTMLButtonElement;
         expect(btn.disabled).toBe(false);
     });
