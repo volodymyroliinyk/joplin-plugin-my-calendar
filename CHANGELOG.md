@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased
-
-* Move completed tasks to a Done section at the bottom of Day events in every view mode; omit the section when empty.
-* Show the calendar loading spinner while a manually triggered scheduled ICS import is running.
-
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
+
+### [1.8.3](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/compare/v1.8.2...v1.8.3) (2026-12-03)
+
+
+### 👾 Bug Fixes
+
+* changelog ([005c2a3](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/005c2a37574a0c5eb693f074b4ea1aa396094771))
+* show ICS import progress and group completed tasks in Done ([b8bd4aa](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/b8bd4aabb949df49dce1009e4965fc71c1190e3d))
 
 ## [1.8.2](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/compare/v1.8.1...v1.8.2) (2026-09-11)
 
