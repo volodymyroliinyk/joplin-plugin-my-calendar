@@ -170,6 +170,9 @@ minutes. Use the download button in the calendar toolbar to run all scheduled im
 Importing the same event into another notebook moves it there without a duplicate. If the same event appears in several
 scheduled calendars, it is kept in the notebook of the last one in the list.
 
+If you chose the wrong notebook, import the same file again into the right one. For a scheduled import, change the
+notebook in the settings instead: otherwise the next scheduled import moves the events back.
+
 ### ICS alarm reminders
 
 ICS alarms can be turned into Joplin Todo notes on desktop. You can set:
