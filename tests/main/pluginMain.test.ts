@@ -277,7 +277,7 @@ describe('pluginMain.runPlugin', () => {
         // expect(markEventsCacheStale).toHaveBeenCalledTimes(2);
     });
 
-    test('workspace.onSyncComplete marks events cache stale', async () => {
+    test('workspace.onSyncComplete marks events cache stale and refreshes the panel', async () => {
         (createCalendarPanel as jest.Mock).mockResolvedValue('panel-1');
         (ensureAllEventsCache as jest.Mock).mockResolvedValue([]);
 
@@ -286,9 +286,14 @@ describe('pluginMain.runPlugin', () => {
 
         const cb = getOnSyncComplete();
         expect(cb).toBeTruthy();
+        (joplin.views.panels.postMessage as jest.Mock).mockClear();
         await cb!();
 
         expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
+        expect(joplin.views.panels.postMessage).toHaveBeenCalledWith('panel-1', {name: 'refreshEvents'});
+
+        (joplin.views.panels.postMessage as jest.Mock).mockRejectedValueOnce(new Error('panel is closed'));
+        await expect(cb!()).resolves.toBeUndefined();
     });
 
     test('settings.onChange without keys still pushes UI settings but does not refresh scheduled ICS import', async () => {

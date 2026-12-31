@@ -28,6 +28,7 @@
         UI_ACK: 'uiAck',
         UI_SETTINGS: 'uiSettings',
         REDRAW_MONTH: 'redrawMonth',
+        REFRESH_EVENTS: 'refreshEvents',
         IMPORT_DONE: 'importDone',
         IMPORT_ERROR: 'importError',
         RANGE_EVENTS: 'rangeEvents',
@@ -877,6 +878,18 @@
                         drawMonth();
                     },
 
+                    // Sync runs every few minutes: update in place, without the loader or an empty grid.
+                    [MSG.REFRESH_EVENTS]: () => {
+                        // A month that is still loading gets fresh events anyway.
+                        if (rangeRequestTimer) return;
+                        refreshingInPlace = true;
+                        postToPlugin({
+                            name: 'requestRangeEvents',
+                            fromUtc: startOfCalendarGridLocal(current).getTime(),
+                            toUtc: endOfCalendarGridLocal(current).getTime(),
+                        });
+                    },
+
                     // --- ICS import complete (success or error) -> restart grid ---
                     [MSG.IMPORT_DONE]: handleImportCompletion,
                     [MSG.IMPORT_ERROR]: handleImportCompletion,
@@ -889,7 +902,12 @@
 
                     [MSG.RANGE_EVENTS]: () => {
                         log('got rangeEvents:', (msg.events || []).length);
-                        gridEvents = msg.events || [];
+                        const nextEvents = msg.events || [];
+                        // Repainting resets the scroll position of the day list, so skip it when nothing changed.
+                        const unchanged = refreshingInPlace && JSON.stringify(nextEvents) === JSON.stringify(gridEvents);
+                        refreshingInPlace = false;
+                        if (unchanged) return;
+                        gridEvents = nextEvents;
 
                         if (rangeRequestTimer) {
                             clearTimeout(rangeRequestTimer);
@@ -1082,6 +1100,7 @@
             });
 
             function drawMonth() {
+                refreshingInPlace = false;
                 // We no longer skip if weekStart is missing; getWeekdayMeta/startOfCalendarGridLocal have defaults.
                 // This ensures the loader and toolbar are visible immediately.
                 renderToolbar();
@@ -1096,6 +1115,7 @@
             }
 
             let rangeRequestTimer = null;
+            let refreshingInPlace = false;
 
             function requestMonthRangeWithRetry(from, to) {
                 // First request
@@ -1265,12 +1285,8 @@
                 const body = document.querySelector('#mc-grid .mc-grid-body');
                 if (!body) return;
 
-                // Clean the previous indicators
-                // body.querySelectorAll('.mc-bars').forEach(b => b.innerHTML = '');
-                // body.querySelectorAll('.mc-count').forEach(c => {
-                //     c.textContent = '';
-                //     c.style.display = 'none';
-                // });
+                // The grid may be repainted in place, so days that lost their events need clearing.
+                body.querySelectorAll('.mc-count').forEach((badge) => badge.remove());
 
                 // Gather events by day (store per-day slices so multi-day events render correctly)
                 const byDay = new Map(); // dayStartTs (local midnight epoch ms) -> [{ ev, slice }]

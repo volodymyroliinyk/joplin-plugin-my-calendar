@@ -264,6 +264,36 @@ describe('src/ui/calendar.js', () => {
         expect(findGridCells().filter((cell) => cell.querySelector('.mc-count')?.textContent === '1')).toHaveLength(42);
     });
 
+    test('refreshEvents: updates counters and the day list in place, without the loader', () => {
+        const {postMessage, getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+        const [first, second] = [findGridCells()[5], findGridCells()[6]];
+        const eventAt = (cell: HTMLElement, title: string) =>
+            ({id: title, title, startUtc: Number(cell.dataset.utc) + 1, endUtc: Number(cell.dataset.utc) + 2, tz: 'UTC'});
+        const send = (...events: unknown[]) => sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events});
+        send(eventAt(first, 'Before sync'));
+        first.click();
+        postMessage.mockClear();
+
+        sendPluginMessage(getOnMessageCb, {name: 'refreshEvents'});
+
+        expect(postMessage.mock.calls.filter((c) => c[0]?.name === 'requestRangeEvents')).toHaveLength(1);
+        expect(findGridCells()[5]).toBe(first);
+        expect(first.querySelector('.mc-count')?.textContent).toBe('1');
+        const listItem = document.querySelector('#mc-events-list .mc-event');
+
+        send(eventAt(first, 'Before sync'));
+        expect(document.querySelector('#mc-events-list .mc-event')).toBe(listItem);
+
+        sendPluginMessage(getOnMessageCb, {name: 'refreshEvents'});
+        send(eventAt(second, 'After sync'));
+        expect(findGridCells()[5]).toBe(first);
+        expect(first.querySelector('.mc-count')).toBeNull();
+        expect(second.querySelector('.mc-count')?.textContent).toBe('1');
+        expect(document.querySelector('#mc-events-list')?.textContent).not.toContain('Before sync');
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();

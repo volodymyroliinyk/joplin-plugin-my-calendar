@@ -174,6 +174,11 @@ async function startPlugin(joplin: Joplin): Promise<void> {
 
     await joplin.workspace?.onSyncComplete?.(async () => {
         markEventsCacheStale();
+        try {
+            await safePostMessage(joplin, panel, {name: 'refreshEvents'});
+        } catch (error) {
+            warn('pluginMain', 'Failed to refresh the calendar after sync (non-fatal):', error);
+        }
     });
 
     await pushUiSettingsSafely(joplin, panel, 'Initial pushUiSettings failed');
