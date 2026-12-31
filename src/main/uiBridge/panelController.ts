@@ -22,7 +22,6 @@ import {
     CalendarEventFormPayload,
     createCalendarEventNote,
 } from '../services/eventNoteService';
-import {eventOverlapsRange} from '../services/occurrenceService';
 
 function isoDate(utc: number): string {
     return new Date(utc).toISOString().slice(0, 10);
@@ -50,7 +49,6 @@ const KNOWN_MSG_NAMES = [
     'uiLog',
     'uiReady',
     'requestRangeEvents',
-    'dateClick',
     'openNote',
     'exportRangeIcs',
     'icsImport',
@@ -78,7 +76,6 @@ type PanelMsg =
 }
     | { name: 'uiReady' }
     | { name: 'requestRangeEvents'; fromUtc: number; toUtc: number }
-    | { name: 'dateClick'; dateUtc: number; fromUtc?: number; toUtc?: number }
     | { name: 'openNote'; id?: string }
     | { name: 'exportRangeIcs'; fromUtc: number; toUtc: number }
     | {
@@ -131,11 +128,6 @@ function buildImportDoneText(result: ImportResultLike): string {
     return base;
 }
 
-type UtcRange = {
-    fromUtc: number;
-    toUtc: number;
-};
-
 type RangeCacheEntry = {
     version: number;
     events: Occurrence[];
@@ -165,13 +157,6 @@ function restoreUiLogArg(arg: unknown): unknown {
 
 function isValidUtcRange(fromUtc: unknown, toUtc: unknown): boolean {
     return isNumber(fromUtc) && isNumber(toUtc) && fromUtc < toUtc;
-}
-
-function getDayRange(dateUtc: number): UtcRange {
-    return {
-        fromUtc: dateUtc,
-        toUtc: dateUtc + 24 * 60 * 60 * 1000,
-    };
 }
 
 function parseImportDefaultColor(value: unknown): string | undefined {
@@ -373,35 +358,6 @@ export async function registerCalendarPanelController(
                     if (!isValidUtcRange(msg.fromUtc, msg.toUtc)) return;
                     const list = await getRangeEvents(msg.fromUtc, msg.toUtc);
                     await post({name: 'rangeEvents', events: list});
-                    return;
-                }
-
-                case 'dateClick': {
-                    if (!isNumber(msg.dateUtc)) return;
-
-                    let dayStart: number;
-                    let dayEnd: number;
-                    if (isValidUtcRange(msg.fromUtc, msg.toUtc)) {
-                        dayStart = msg.fromUtc!;
-                        dayEnd = msg.toUtc!;
-                    } else {
-                        const range = getDayRange(msg.dateUtc);
-                        dayStart = range.fromUtc;
-                        dayEnd = range.toUtc;
-                    }
-
-                    const list = (await getRangeEvents(dayStart, dayEnd))
-                        .filter((e) => {
-                            if (!isNumber(e.startUtc)) return false;
-                            const endUtc = isNumber(e.endUtc) ? e.endUtc : undefined;
-                            return eventOverlapsRange(e.startUtc, endUtc, dayStart, dayEnd);
-                        });
-
-                    await post({
-                        name: 'showEvents',
-                        dateUtc: msg.dateUtc,
-                        events: list,
-                    });
                     return;
                 }
 

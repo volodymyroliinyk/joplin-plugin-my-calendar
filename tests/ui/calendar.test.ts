@@ -235,38 +235,6 @@ describe('src/ui/calendar.js', () => {
         expect(items[0].textContent).toContain('Event 1');
     });
 
-    test('showEvents: renders day list for provided dateUtc without touching grid indicators', () => {
-        const {getOnMessageCb} = installWebviewApi();
-        loadCalendarJsFresh();
-        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
-
-
-        const cells = findGridCells();
-        const dayTs = Number(cells[10].dataset.utc);
-
-        // send rangeEvents first so gridEvents are not empty
-        sendPluginMessage(getOnMessageCb, {
-            name: 'rangeEvents',
-            events: [{
-                id: 'n1',
-                title: 'E',
-                startUtc: dayTs + 1,
-                endUtc: dayTs + 2,
-                tz: 'UTC',
-            }],
-        });
-
-        // now show Events (calendar calls renderDay Events(msg.date Utc))
-        sendPluginMessage(getOnMessageCb, {
-            name: 'showEvents',
-            dateUtc: dayTs,
-            events: [{id: 'n1'}],
-        });
-
-        const items = document.querySelectorAll('#mc-events-list .mc-event');
-        expect(items.length).toBe(1);
-    });
-
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
@@ -354,31 +322,24 @@ describe('src/ui/calendar.js', () => {
         expect(document.querySelector('#mc-toolbar button[title="Run scheduled ICS import now"]')).toBeNull();
     });
 
-    test('clicking a grid cell posts dateClick and updates selection class', () => {
+    test('clicking a grid cell shows the loaded events of that day without a backend request', () => {
         const {postMessage, getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
         sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
 
+        const target = findGridCells()[5];
+        const dayTs = Number(target.dataset.utc);
+        sendPluginMessage(getOnMessageCb, {
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'Clicked day event', startUtc: dayTs + 1, endUtc: dayTs + 2, tz: 'UTC'}],
+        });
+        postMessage.mockClear();
 
-        const cells = findGridCells();
-        const target = cells[5];
+        findGridCells()[5].click();
 
-        target.click();
-
-        // should go dateClick
-        const calls = postMessage.mock.calls.filter(c => c[0]?.name === 'dateClick');
-        expect(calls.length).toBeGreaterThanOrEqual(1);
-
-        const msg = calls[calls.length - 1][0];
-        expect(typeof msg.dateUtc).toBe('number');
-        const clicked = new Date(msg.fromUtc);
-        const nextMidnight = new Date(clicked.getFullYear(), clicked.getMonth(), clicked.getDate() + 1).getTime();
-        expect(msg.toUtc).toBe(nextMidnight);
-
-        // selection moved
-        const sel = findSelectedCell();
-        expect(sel).toBeTruthy();
-        expect(sel!.dataset.utc).toBe(target.dataset.utc);
+        expect(postMessage).not.toHaveBeenCalled();
+        expect(document.querySelector('#mc-events-list .mc-event')?.textContent).toContain('Clicked day event');
+        expect(findSelectedCell()?.dataset.utc).toBe(target.dataset.utc);
     });
 
     test('renderDayEvents: when no events intersect day -> shows "There are no events"', () => {

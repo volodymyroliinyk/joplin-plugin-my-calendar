@@ -31,7 +31,6 @@
         IMPORT_DONE: 'importDone',
         IMPORT_ERROR: 'importError',
         RANGE_EVENTS: 'rangeEvents',
-        SHOW_EVENTS: 'showEvents',
         RANGE_ICS: 'rangeIcs',
         CLEAR_EVENTS_CACHE: 'clearEventsCache',
         RUN_SCHEDULED_ICS_IMPORT: 'runScheduledIcsImport',
@@ -900,11 +899,6 @@
                         renderDayEvents(selectedDayUtc);
                     },
 
-                    [MSG.SHOW_EVENTS]: () => {
-                        log('got showEvents:', (msg.events || []).length);
-                        renderDayEvents(msg.dateUtc);
-                    },
-
                     [MSG.RANGE_ICS]: () => {
                         log('got ICS bytes:', (msg.ics || '').length);
                     },
@@ -1204,12 +1198,7 @@
 
                     cell.addEventListener('click', () => {
                         selectedDayUtc = cellTs;
-                        postToPlugin({
-                            name: 'dateClick',
-                            dateUtc: selectedDayUtc,
-                            fromUtc: selectedDayUtc,
-                            toUtc: nextLocalMidnightTs(selectedDayUtc),
-                        });
+                        // The grid range is already loaded, so the day list needs no backend request.
                         renderDayEvents(selectedDayUtc);
                         paintSelection();
                     });
