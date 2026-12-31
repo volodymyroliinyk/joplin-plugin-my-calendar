@@ -582,6 +582,11 @@
         fillTimeZoneSelect(tzSelect);
         const allDayInput = el('input', {id: IDS.allDay, name: 'allDay', type: 'checkbox'});
         const colorInput = el('input', {id: IDS.color, name: 'color', type: 'color', value: getDefaultEventColor()});
+        // Settings are sent again whenever the panel becomes visible, so they must not undo the user's choice.
+        let colorChosenByUser = false;
+        colorInput.addEventListener('input', () => {
+            colorChosenByUser = true;
+        });
         const locationInput = el('input', {
             id: IDS.location,
             name: 'location',
@@ -898,6 +903,7 @@
             fillTimeSelect(endTimeSelect, nextEndParts.time);
             allDayInput.checked = false;
             colorInput.value = getDefaultEventColor();
+            colorChosenByUser = false;
             locationInput.value = '';
             descriptionInput.value = '';
             repeatSelect.value = 'none';
@@ -1098,19 +1104,14 @@
                 if (typeof msg.debug === 'boolean') uiSettings.debug = msg.debug;
                 if (typeof msg.defaultEventColor === 'string') {
                     uiSettings.defaultEventColor = msg.defaultEventColor;
-                    const nextColor = getDefaultEventColor();
-                    if (nextColor) colorInput.value = nextColor;
                 }
                 if (typeof msg.defaultEventColorLight === 'string') {
                     uiSettings.defaultEventColorLight = msg.defaultEventColorLight;
-                    const nextColor = getDefaultEventColor();
-                    if (nextColor) colorInput.value = nextColor;
                 }
                 if (typeof msg.defaultEventColorDark === 'string') {
                     uiSettings.defaultEventColorDark = msg.defaultEventColorDark;
-                    const nextColor = getDefaultEventColor();
-                    if (nextColor) colorInput.value = nextColor;
                 }
+                if (!colorChosenByUser) colorInput.value = getDefaultEventColor();
                 if (msg.timeFormat === '12h' || msg.timeFormat === '24h') {
                     uiSettings.timeFormat = msg.timeFormat;
                     refreshTimeFormat();

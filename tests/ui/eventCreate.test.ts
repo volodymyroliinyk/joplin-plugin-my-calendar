@@ -440,4 +440,31 @@ describe('src/ui/eventCreate.js', () => {
 
         expect(picker.value.toLowerCase()).toBe('#00e5e5');
     });
+
+    test('uiSettings keeps the color chosen by the user until the form is reset', () => {
+        setupDom(true);
+        const {postMessage, getOnMessageCb} = installWebviewApi();
+        loadEventCreateFresh();
+        const settings = (color: string) => sendPluginMessage(getOnMessageCb, {
+            name: 'uiSettings', defaultEventColor: color, defaultEventColorLight: color, defaultEventColorDark: color,
+        });
+        settings('#111111');
+        sendPluginMessage(getOnMessageCb, {name: 'folders', folders: [{id: 'folder1', title: 'Events', depth: 0}]});
+        const picker = qs('#mc-event-color') as HTMLInputElement;
+        picker.value = '#abcdef';
+        picker.dispatchEvent(new Event('input', {bubbles: true}));
+
+        settings('#222222');
+        expect(picker.value).toBe('#abcdef');
+
+        (qs('#mc-event-title') as HTMLInputElement).value = 'Planning';
+        qs('#mc-event-create-form').dispatchEvent(new Event('submit', {cancelable: true}));
+        const request = postMessage.mock.calls.find((c) => c[0]?.name === 'calendarEventCreate')?.[0];
+        expect(request.payload.color).toBe('#abcdef');
+
+        sendPluginMessage(getOnMessageCb, {name: 'calendarEventCreateDone', requestId: request.requestId, title: 'Planning'});
+        expect(picker.value).toBe('#222222');
+        settings('#333333');
+        expect(picker.value).toBe('#333333');
+    });
 });
