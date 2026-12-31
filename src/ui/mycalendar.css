@@ -432,9 +432,15 @@ select::-webkit-scrollbar-thumb:hover,
     opacity: 0.6;
 }
 
-.mc-today {
-    outline: 2px solid var(--joplin-color);
-    outline-offset: -2px;
+/* Today is a filled day number; the frame is only for the selected day. */
+.mc-today .mc-daynum {
+    width: fit-content;
+    padding: 0 5px;
+    border-radius: 8px;
+    opacity: 1;
+    font-weight: 700;
+    color: var(--joplin-background-color);
+    background: var(--joplin-color);
 }
 
 .mc-selected {

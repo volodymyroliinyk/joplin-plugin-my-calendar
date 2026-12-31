@@ -353,6 +353,19 @@ describe('src/ui/calendar.js', () => {
         expect(findSelectedCell()?.dataset.utc).toBe(String(new Date(now.getFullYear(), 5, 1).getTime()));
     });
 
+    test('today stays marked when another day is selected', () => {
+        installWebviewApi();
+        loadCalendarJsFresh();
+        const today = findSelectedCell()!;
+        const other = findGridCells().find((cell) => cell !== today)!;
+
+        other.click();
+
+        expect(findSelectedCell()).toBe(other);
+        expect(document.querySelectorAll('.mc-today')).toHaveLength(1);
+        expect(today.classList.contains('mc-today')).toBe(true);
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
