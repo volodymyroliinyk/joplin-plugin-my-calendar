@@ -1,6 +1,6 @@
 # All-Day Event
 
-This is an all-day event. It will be shown in the top section of the day or as a full bar in the calendar month grid.
+This is an all-day event that lasts several days. The day list shows "All day" on each of them.
 
 ```mycalendar-event
 title: Family Vacation
@@ -10,4 +10,4 @@ all_day: true
 color: #f1c40f
 ```
 
-*Note: For all-day events, the end date is inclusive in My Calendar.*
+*Note: For all-day events, the last day is the day before `end`, as in ICS files. Leave `end` out for a one-day event.*
