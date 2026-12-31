@@ -6,14 +6,14 @@ Different ways to specify timezones for your events.
 
 ```mycalendar-event
 title: Global Sync (Offset)
-start: 2026-08-12 15:00+00:00
+start: 2026-12-30 15:00+00:00
 ```
 
 ### 2. Using IANA Timezone Name
 
 ```mycalendar-event
 title: Board Meeting (London)
-start: 2026-08-12 10:00
+start: 2026-12-30 10:00
 tz: Europe/London
 ```
 
@@ -21,5 +21,5 @@ tz: Europe/London
 
 ```mycalendar-event
 title: Morning Coffee (Local)
-start: 2026-08-12 08:00
+start: 2026-12-30 08:00
 ```
