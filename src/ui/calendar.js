@@ -385,11 +385,20 @@
                 }));
             }
 
+            /** Moves the selection too: the day list can only show days of the loaded month. */
+            function showMonth(month) {
+                current = month;
+                const today = new Date();
+                const isCurrentMonth = month.getTime() === startOfMonthLocal(today).getTime();
+                selectDay(isCurrentMonth ? localMidnightTs(today) : month.getTime());
+            }
+
             let isPickerOpen = false;
             let pickerYear = null;
 
             // Events received for the current range of calendar grid (42 days)
             let gridEvents = [];
+            let gridEventsLoaded = false;
 
 
             // Local device TZ
@@ -917,6 +926,7 @@
                         refreshingInPlace = false;
                         if (unchanged) return;
                         gridEvents = nextEvents;
+                        gridEventsLoaded = true;
 
                         if (rangeRequestTimer) {
                             clearTimeout(rangeRequestTimer);
@@ -995,7 +1005,7 @@
                     }
                     mBtn.textContent = name;
                     mBtn.addEventListener('click', () => {
-                        current = new Date(pickerYear, idx, 1);
+                        showMonth(new Date(pickerYear, idx, 1));
                         isPickerOpen = false;
                         pickerYear = null;
                         drawMonth();
@@ -1035,7 +1045,7 @@
 
                 const btnPrev = button('‹', 'Previous month', () => {
                     isPickerOpen = false;
-                    current = addMonthsLocal(current, -1);
+                    showMonth(addMonthsLocal(current, -1));
                     drawMonth();
                 });
                 const btnToday = button('Today', 'Today', () => {
@@ -1046,7 +1056,7 @@
                 });
                 const btnNext = button('›', 'Next month', () => {
                     isPickerOpen = false;
-                    current = addMonthsLocal(current, +1);
+                    showMonth(addMonthsLocal(current, +1));
                     drawMonth();
                 });
 
@@ -1110,6 +1120,7 @@
 
             function drawMonth() {
                 refreshingInPlace = false;
+                gridEventsLoaded = false;
                 // We no longer skip if weekStart is missing; getWeekdayMeta/startOfCalendarGridLocal have defaults.
                 // This ensures the loader and toolbar are visible immediately.
                 renderToolbar();
@@ -1354,7 +1365,7 @@
                 ul.dataset.dayStartUtc = String(dayStartUtc);
                 // const dayEndUtc = dayStartUtc + 24 * 3600 * 1000 - 1;
 
-                if (!Array.isArray(gridEvents) || gridEvents.length === 0) {
+                if (!gridEventsLoaded && gridEvents.length === 0) {
                     log('source EMPTY - gridEvents not ready yet');
                     return;
                 }

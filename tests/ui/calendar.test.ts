@@ -324,6 +324,35 @@ describe('src/ui/calendar.js', () => {
         expect(selected).toEqual([toDetail(new Date(Number(cell.dataset.utc))), toDetail(new Date())]);
     });
 
+    test('changing the month selects today or the first day, and an empty month says so', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+        const today = findSelectedCell()!.dataset.utc;
+        const button = (text: string) => Array.from(document.querySelectorAll('button'))
+            .find((b) => b.textContent === text) as HTMLElement;
+        const list = () => document.querySelector('#mc-events-list')?.textContent;
+        const now = new Date();
+        const firstOfNext = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
+
+        button('›').click();
+        expect(findSelectedCell()?.dataset.utc).toBe(String(firstOfNext));
+        sendPluginMessage(getOnMessageCb, {
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'First day', startUtc: firstOfNext + 1, endUtc: firstOfNext + 2}],
+        });
+        expect(list()).toContain('First day');
+
+        button('‹').click();
+        expect(findSelectedCell()?.dataset.utc).toBe(today);
+        sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events: []});
+        expect(list()).toBe('There are no events');
+
+        (document.querySelector('#mc-picker-trigger') as HTMLElement).click();
+        (document.querySelectorAll('.mc-picker-month')[5] as HTMLElement).click();
+        expect(findSelectedCell()?.dataset.utc).toBe(String(new Date(now.getFullYear(), 5, 1).getTime()));
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
