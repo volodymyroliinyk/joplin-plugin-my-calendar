@@ -294,6 +294,20 @@ describe('src/ui/calendar.js', () => {
         expect(document.querySelector('#mc-events-list')?.textContent).not.toContain('Before sync');
     });
 
+    test('day list: an event from another timezone shows local time', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday', timeFormat: '24h'});
+        const hour = (h: number) => Number(findSelectedCell()!.dataset.utc) + h * 60 * 60 * 1000;
+
+        sendPluginMessage(getOnMessageCb, {
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'Toronto call', startUtc: hour(17), endUtc: hour(18), tz: 'America/Toronto'}],
+        });
+
+        expect(document.querySelector('#mc-events-list .mc-time')?.textContent).toBe('17:00–18:00');
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();

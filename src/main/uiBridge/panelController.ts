@@ -137,7 +137,7 @@ type RangeCacheEntry = {
 // Fields used by src/ui/calendar.js. Descriptions, alarms and exclude dates can be large and
 // would be repeated for every occurrence.
 const PANEL_EVENT_FIELDS = [
-    'id', 'title', 'startUtc', 'endUtc', 'tz', 'color', 'hasAlarms', 'is_todo', 'todo_completed', 'is_completed',
+    'id', 'title', 'startUtc', 'endUtc', 'color', 'hasAlarms', 'is_todo', 'todo_completed', 'is_completed',
 ] as const satisfies ReadonlyArray<keyof Occurrence>;
 
 type PanelEvent = Partial<Pick<Occurrence, typeof PANEL_EVENT_FIELDS[number]>>;

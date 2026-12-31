@@ -190,12 +190,12 @@ describe('panelController', () => {
     test('requestRangeEvents -> sends only the fields the panel displays', async () => {
         const {handler, postMessage, helpers} = await setup();
         const shown = {
-            id: 'n1', title: 'T', startUtc: 11, endUtc: 12, tz: 'UTC', color: '#fff',
+            id: 'n1', title: 'T', startUtc: 11, endUtc: 12, color: '#fff',
             hasAlarms: true, is_todo: 1, todo_completed: 5, is_completed: 1,
         };
         (ensureAllEventsCache as jest.Mock).mockResolvedValue([]);
         helpers.expandAllInRange.mockReturnValue([
-            {...shown, description: 'long text', location: 'Room', exdates: ['x'], valarms: [{trigger: '-PT5M'}]},
+            {...shown, tz: 'UTC', description: 'long text', location: 'Room', exdates: ['x'], valarms: [{trigger: '-PT5M'}]},
         ]);
 
         await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});

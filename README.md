@@ -139,6 +139,8 @@ start: 2026-02-04 10:00
 
 Without an offset or `tz`, the value is a local floating time and is shown as written.
 
+The day list always shows times in the timezone of your device.
+
 ## Import ICS calendars
 
 ICS import is available on desktop.

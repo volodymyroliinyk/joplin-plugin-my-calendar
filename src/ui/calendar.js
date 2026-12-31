@@ -1241,22 +1241,8 @@
                 if (sel) sel.classList.add('mc-selected');
             }
 
-            function fmtHM(ts, tz) {
-                try {
-                    // tz expected like "America/Toronto"
-                    if (tz) {
-                        return new Intl.DateTimeFormat(undefined, {
-                            timeZone: tz,
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            hour12: uiSettings.timeFormat === '12h',
-                        }).format(new Date(ts));
-                    }
-                } catch {
-                    // ignore invalid tz and fallback
-                }
-
-                // fallback: environment timezone
+            // Local time, like the grid, the order of the list and the timeline, even if the event has its own timezone.
+            function fmtHM(ts) {
                 return new Date(ts).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -1418,10 +1404,9 @@
                     title.textContent = ev.title || '(without a title)';
                     const t = document.createElement('span');
                     t.className = 'mc-time';
-                    const tz = ev.tz; // comes from plugin-side events
                     const label = (slice.endUtc !== slice.startUtc)
-                        ? `${fmtHM(slice.startUtc, tz)}–${fmtHM(slice.endUtc, tz)}`
-                        : fmtHM(slice.startUtc, tz);
+                        ? `${fmtHM(slice.startUtc)}–${fmtHM(slice.endUtc)}`
+                        : fmtHM(slice.startUtc);
 
                     t.textContent = label;
                     li.appendChild(color);
