@@ -10,7 +10,7 @@ import {
     extractAllAlarmKeysFromBody,
     replaceEventBlockByKey
 } from '../utils/joplinUtils';
-import {syncAlarmsForEvents, ExistingAlarm, AlarmSyncWarning} from './alarmService';
+import {syncAlarmsForEvents, ExistingAlarm, AlarmSyncResult, AlarmSyncWarning} from './alarmService';
 import {buildMyCalBlock} from './noteBuilder';
 import {Joplin} from '../types/joplin.interface';
 import {createNote, getAllNotesPaged, NoteItem, updateNote} from './joplinNoteService';
@@ -430,12 +430,13 @@ export async function importIcsIntoNotes(
         );
     }
 
-    let alarmsEnabled = false;
+    // Undefined means the setting is unknown. Disabled alarms are deleted, so never assume "disabled".
+    let alarmsEnabled: boolean | undefined;
     try {
         alarmsEnabled = await getIcsImportAlarmsEnabled(joplin);
     } catch (e) {
         issues++;
-        warn('icsImportService', `Failed to read alarms setting; defaulting to disabled. ${getErrorText(e)}`);
+        warn('icsImportService', `Failed to read alarms setting; reminders are left unchanged. ${getErrorText(e)}`);
     }
 
     let added = 0, updated = 0, skipped = 0, errors = 0;
@@ -487,7 +488,7 @@ export async function importIcsIntoNotes(
         const rid = (ev.recurrence_id || '').trim();
         const key = applyImportColors(ev, existing, colorPolicy);
 
-        if (!alarmsEnabled) {
+        if (alarmsEnabled === false) {
             ev.valarms = [];
         }
 
@@ -560,12 +561,14 @@ export async function importIcsIntoNotes(
         }
     });
 
-    const alarmRes = await syncAlarmsForEvents(
-        joplin, events, importedEventNotes, existingAlarms, options.targetFolderId, onStatus, {
-            alarmRangeDays: options.importAlarmRangeDays,
-            alarmsEnabled
-        }
-    );
+    const alarmRes: AlarmSyncResult = alarmsEnabled === undefined
+        ? {alarmsCreated: 0, alarmsDeleted: 0, alarmsUpdated: 0, issues: 0, warnings: []}
+        : await syncAlarmsForEvents(
+            joplin, events, importedEventNotes, existingAlarms, options.targetFolderId, onStatus, {
+                alarmRangeDays: options.importAlarmRangeDays,
+                alarmsEnabled
+            }
+        );
 
     return {
         added,

@@ -2205,7 +2205,7 @@ describe('icsImportService.importIcsIntoNotes', () => {
     });
 
 
-    test('if getIcsImportAlarmsEnabled throws, defaults to disabled', async () => {
+    test('if getIcsImportAlarmsEnabled throws, creates no alarms', async () => {
         (settings.getIcsImportAlarmsEnabled as jest.Mock).mockRejectedValue(new Error('boom'));
         const onStatus = jest.fn();
 
@@ -2246,6 +2246,24 @@ describe('icsImportService.importIcsIntoNotes', () => {
         jest.useRealTimers();
     });
 
+
+    test('if getIcsImportAlarmsEnabled throws, existing alarm notes are not deleted', async () => {
+        (settings.getIcsImportAlarmsEnabled as jest.Mock).mockRejectedValue(new Error('boom'));
+        const joplin = mkJoplin({
+            get: jest.fn().mockResolvedValue({
+                items: [
+                    {id: 'event', title: 'Event', body: block('title: Event\nstart: 2025-01-15 10:00:00+00:00\n\nuid: u1')},
+                    {id: 'alarm', title: 'A', body: '```mycalendar-alarm\nuid: u1\nrecurrence_id: \n```', is_todo: 1, todo_due: 1},
+                ],
+                has_more: false,
+            }),
+        });
+
+        const res = await importIcsIntoNotes(joplin as any, 'BEGIN:VEVENT\nUID:u1\nSUMMARY:Event\nDTSTART:20250115T100000Z\nEND:VEVENT');
+
+        expect(joplin.data.delete).not.toHaveBeenCalled();
+        expect(res).toMatchObject({alarmsDeleted: 0, issues: 1});
+    });
 
     test('VALARM is included in event block only if alarms settings are enabled', async () => {
         const ics = [
