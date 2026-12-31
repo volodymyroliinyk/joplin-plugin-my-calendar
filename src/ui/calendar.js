@@ -1357,6 +1357,16 @@
                 });
             }
 
+            /** Describes the part of the event on the shown day, so a middle day of a long event is "All day" too. */
+            function getDayTimeLabel(slice, dayStartTs) {
+                // The last minute is optional: all-day events end 1 ms before midnight, hand-written ones often at 23:59.
+                const fillsDay = slice.startUtc <= dayStartTs && slice.endUtc >= nextLocalMidnightTs(dayStartTs) - 60 * 1000;
+                if (fillsDay) return 'All day';
+                return slice.endUtc !== slice.startUtc
+                    ? `${fmtHM(slice.startUtc)}–${fmtHM(slice.endUtc)}`
+                    : fmtHM(slice.startUtc);
+            }
+
             function renderDayEvents(dayStartUtc) {
                 clearDayEventsRefreshTimer();
                 clearDayNowTimelineTimer();
@@ -1427,11 +1437,7 @@
                     title.textContent = ev.title || '(without a title)';
                     const t = document.createElement('span');
                     t.className = 'mc-time';
-                    const label = (slice.endUtc !== slice.startUtc)
-                        ? `${fmtHM(slice.startUtc)}–${fmtHM(slice.endUtc)}`
-                        : fmtHM(slice.startUtc);
-
-                    t.textContent = label;
+                    t.textContent = getDayTimeLabel(slice, dayStartUtc);
                     li.appendChild(color);
                     li.appendChild(title);
 

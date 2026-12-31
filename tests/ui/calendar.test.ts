@@ -367,6 +367,34 @@ describe('src/ui/calendar.js', () => {
         expect(today.classList.contains('mc-today')).toBe(true);
     });
 
+    test('day list: "All day" is shown only for days that the event fills', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday', timeFormat: '24h'});
+        const cells = findGridCells().slice(10, 15);
+        const at = (day: number, hours: number, minutes = 0) =>
+            new Date(Number(cells[day].dataset.utc)).setHours(hours, minutes, 0, 0);
+        const labels = (startUtc: number, endUtc?: number) => {
+            sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events: [{id: 'n1', title: 'E', startUtc, endUtc}]});
+            return cells.map((cell) => {
+                cell.click();
+                return document.querySelector('#mc-events-list .mc-time')?.textContent ?? '';
+            });
+        };
+
+        expect(labels(at(1, 0), at(2, 0) - 1)).toEqual(['', 'All day', '', '', '']);
+        expect(labels(at(1, 0), at(1, 23, 59))).toEqual(['', 'All day', '', '', '']);
+        expect(labels(at(0, 0), at(4, 24) - 1)).toEqual(Array(5).fill('All day'));
+
+        const [before, first, middle, last, after] = labels(at(1, 12), at(3, 15));
+        expect([before, middle, after]).toEqual(['', 'All day', '']);
+        expect(first).toMatch(/^12:00–/);
+        expect(last).toMatch(/–15:00$/);
+
+        expect(labels(at(1, 0), at(1, 23, 45))[1]).toMatch(/–23:45$/);
+        expect(labels(at(1, 0))[1]).not.toBe('All day');
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
