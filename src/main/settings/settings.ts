@@ -300,11 +300,11 @@ export async function registerSettings(joplin: SettingsRegistrar): Promise<void>
             section: 'mycalendar',
             public: true,
             label: 'Day events view mode',
-            description: 'Day events section: Show events in a single list or grouped by ongoing/feature/past.',
+            description: 'Day events section: Show events in a single list or grouped by ongoing/future/past.',
             isEnum: true,
             options: {
                 single: 'Single list',
-                grouped: 'Grouped (ongoing/feature/past)',
+                grouped: 'Grouped (ongoing/future/past)',
             },
         },
         [SETTING_TIME_FORMAT]: {

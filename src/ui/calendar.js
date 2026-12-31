@@ -522,7 +522,7 @@
 
             function getEventStatus(startUtc, endUtc, now) {
                 if (!Number.isFinite(startUtc) || !Number.isFinite(endUtc)) return 'past';
-                if (now < startUtc) return 'feature';
+                if (now < startUtc) return 'future';
                 if (now < endUtc) return 'ongoing';
                 return 'past';
             }
@@ -563,7 +563,7 @@
             function getGroupedLists(ul) {
                 return {
                     ongoing: ul.querySelector('[data-group-list="ongoing"]'),
-                    feature: ul.querySelector('[data-group-list="feature"]'),
+                    future: ul.querySelector('[data-group-list="future"]'),
                     past: ul.querySelector('[data-group-list="past"]'),
                     done: ul.querySelector('[data-group-list="done"]'),
                 };
@@ -1406,7 +1406,7 @@
                 const doneList = doneSection.querySelector('.mc-day-events-group-list');
                 if (isGrouped) {
                     ul.appendChild(createGroupSection('Ongoing', 'ongoing'));
-                    ul.appendChild(createGroupSection('Feature', 'feature'));
+                    ul.appendChild(createGroupSection('Future', 'future'));
                     ul.appendChild(createGroupSection('Past', 'past'));
                 }
 
