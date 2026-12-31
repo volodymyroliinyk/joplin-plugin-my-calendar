@@ -480,10 +480,10 @@ describe('src/ui/eventCreate.js', () => {
         afterEach(() => jest.useRealTimers());
 
         test.each([
-            ['2026-06-16T12:24:30Z', ['2026-06-16', '12:30', '2026-06-16', '13:30']],
-            ['2026-06-16T12:45:10Z', ['2026-06-16', '12:45', '2026-06-16', '13:45']],
-            ['2026-06-16T22:50:00Z', ['2026-06-16', '23:00', '2026-06-17', '00:00']],
-            ['2026-06-16T23:50:00Z', ['2026-06-17', '00:00', '2026-06-17', '01:00']],
+            ['2026-06-16T12:24:30', ['2026-06-16', '12:30', '2026-06-16', '13:30']],
+            ['2026-06-16T12:45:10', ['2026-06-16', '12:45', '2026-06-16', '13:45']],
+            ['2026-06-16T22:50:00', ['2026-06-16', '23:00', '2026-06-17', '00:00']],
+            ['2026-06-16T23:50:00', ['2026-06-17', '00:00', '2026-06-17', '01:00']],
         ])('at %s the form suggests one hour from the next quarter', (now, expected) => {
             openAt(now);
             expect(values()).toEqual(expected);
@@ -498,7 +498,7 @@ describe('src/ui/eventCreate.js', () => {
         };
 
         test('the day selected in the calendar is used, also after a reset', () => {
-            openAt('2026-06-16T23:50:00Z');
+            openAt('2026-06-16T23:50:00');
 
             selectDay(2026, 7, 5);
             expect(values()).toEqual(['2026-07-05', '00:00', '2026-07-05', '01:00']);
@@ -513,7 +513,7 @@ describe('src/ui/eventCreate.js', () => {
         });
 
         test.each([['start-date', '2026-06-20'], ['end-time', '18:00']])('a %s set by the user is not replaced', (id, value) => {
-            openAt('2026-06-16T12:00:00Z');
+            openAt('2026-06-16T12:00:00');
             change(id, value);
             const before = values();
 
@@ -523,7 +523,7 @@ describe('src/ui/eventCreate.js', () => {
         });
 
         test('the end moves with the start and keeps the duration', () => {
-            openAt('2026-06-16T12:00:00Z');
+            openAt('2026-06-16T12:00:00');
             change('end-time', '14:30');
 
             change('start-date', '2026-06-20');
