@@ -1662,6 +1662,16 @@ describe('icsImportService.importIcsIntoNotes', () => {
         expect(result).toMatchObject({added: 0, updated: 0, skipped: 1});
     });
 
+    test('skips an event with an absurdly long UID and reports it', async () => {
+        const joplin = mkJoplin({get: jest.fn().mockResolvedValue({items: [], has_more: false})});
+        const ics = ['BEGIN:VEVENT', `UID:${'x'.repeat(1025)}`, 'DTSTART:20260110T100000Z', 'END:VEVENT'].join('\n');
+
+        const result = await importIcsIntoNotes(joplin as any, ics);
+
+        expect(joplin.data.post).not.toHaveBeenCalled();
+        expect(result.warnings).toEqual([expect.objectContaining({code: 'event_uid_too_long', inputIndex: 0})]);
+    });
+
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {
         const ics = [
             'BEGIN:VCALENDAR',

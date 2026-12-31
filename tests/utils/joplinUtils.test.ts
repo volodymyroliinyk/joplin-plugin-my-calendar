@@ -259,4 +259,29 @@ describe('joplinUtils', () => {
             expect(extractEventColorFromBody(body, 'B', undefined)).toBeUndefined();
         });
     });
+
+    describe('hostile note bodies', () => {
+        const fence = '```';
+
+        // Quadratic matching needs many seconds for these inputs, linear matching a few milliseconds.
+        test('long whitespace runs and unclosed fences are processed quickly', () => {
+            const spaces = ' '.repeat(200_000);
+            const body = `${fence}mycalendar-event\nuid: a${spaces}b\ncolor: red${spaces}x\n${'\n'.repeat(200_000)}\n${fence}\n`
+                + `${fence}mycalendar-event\nx\n`.repeat(20_000);
+            const startedAt = Date.now();
+
+            expect(extractAllEventKeysFromBody(body)).toEqual([`a${spaces}b|`]);
+            extractEventColorFromBody(body, `a${spaces}b`);
+            replaceEventBlockByKey(body, 'missing', undefined, 'new');
+            extractAllAlarmKeysFromBody(body);
+
+            expect(Date.now() - startedAt).toBeLessThan(2000);
+        });
+
+        test('replacing a block keeps the text after the last fence', () => {
+            const body = `before\n${fence}mycalendar-event\nuid: A\n${fence}\nafter\n${fence}mycalendar-event\nunclosed`;
+            expect(replaceEventBlockByKey(body, 'A', undefined, 'NEW'))
+                .toBe(`before\nNEW\nafter\n${fence}mycalendar-event\nunclosed`);
+        });
+    });
 });

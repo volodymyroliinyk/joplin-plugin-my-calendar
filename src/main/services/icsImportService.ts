@@ -19,6 +19,7 @@ import {getErrorText} from '../utils/errorUtils';
 import {createSafeTextReporter} from '../utils/statusNotifier';
 import {dbg, err, warn} from '../utils/logger';
 import {normalizeIcsEvent, normalizeRecurrenceExceptionDate, normalizeTimeZone} from './calendarEventNormalizer';
+import {lastClosingFenceEnd} from '../utils/fencedBlocks';
 import {runWithConcurrency} from '../utils/asyncUtils';
 
 type ExistingEventNote = { id: string; title: string; body: string; parent_id?: string };
@@ -48,7 +49,12 @@ export type InvalidTimezoneWarning = {
     inputIndex: number;
     message: string;
 };
-type PreparedImportWarning = DuplicateFeedEventWarning | InvalidTimezoneWarning;
+export type UidTooLongWarning = {
+    code: 'event_uid_too_long';
+    inputIndex: number;
+    message: string;
+};
+type PreparedImportWarning = DuplicateFeedEventWarning | InvalidTimezoneWarning | UidTooLongWarning;
 type ImportWarning = DuplicateOwnershipWarning | PreparedImportWarning | AlarmSyncWarning;
 type ExistingNoteRow = {
     id: string;
@@ -107,6 +113,8 @@ type PreparedImportEvents = {
 };
 
 const CREATE_NOTES_CONCURRENCY = 6;
+// Real feeds use well under 300 characters. Truncating would break event identity, so skip instead.
+const MAX_UID_LENGTH = 1024;
 
 function pushUniqueExdate(target: IcsEvent | undefined, exdate: string | undefined): void {
     if (!target || !exdate) return;
@@ -133,6 +141,14 @@ function prepareImportedEvents(eventsRaw: IcsEvent[]): PreparedImportEvents {
     const warnings: PreparedImportWarning[] = [];
     const normalized: Array<{ event: IcsEvent; inputIndex: number }> = [];
     eventsRaw.forEach((input, inputIndex) => {
+        if (String(input.uid || '').trim().length > MAX_UID_LENGTH) {
+            warnings.push({
+                code: 'event_uid_too_long',
+                inputIndex,
+                message: `Skipped VEVENT ${inputIndex + 1}: UID is longer than ${MAX_UID_LENGTH} characters`,
+            });
+            return;
+        }
         const rawTimezone = String(input.tz || '').trim();
         const timezone = normalizeTimeZone(rawTimezone);
         if (rawTimezone && !timezone) {
@@ -229,7 +245,8 @@ function addExdateToEventBlockByKey(
     const re =
         /(^|\r?\n)([ \t]*```mycalendar-event[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*```)(?=\r?\n|$)/g;
 
-    return body.replace(re, (fullMatch, prefixNL, wholeBlock) => {
+    const fencedEnd = lastClosingFenceEnd(body);
+    return body.slice(0, fencedEnd).replace(re, (fullMatch, prefixNL, wholeBlock) => {
         const innerM = wholeBlock.match(/^[ \t]*```mycalendar-event[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/);
         const inner = innerM?.[1] ?? '';
         const meta = parseUidAndRecurrence(inner);
@@ -244,7 +261,7 @@ function addExdateToEventBlockByKey(
 
         const updatedBlock = wholeBlock.replace(/\r?\n[ \t]*```$/, `\nexdate: ${normalizedExdate}\n\`\`\``);
         return `${prefixNL}${updatedBlock}`;
-    });
+    }) + body.slice(fencedEnd);
 }
 
 function indexExistingNotes(allNotes: ExistingNoteRow[]): {

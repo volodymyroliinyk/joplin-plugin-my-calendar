@@ -111,7 +111,7 @@ type ImportResultLike = {
     issues?: number;
     warnings?: Array<{
         code: string;
-        key: string;
+        key?: string;
         message: string;
         existingNoteId?: string;
         duplicateNoteId?: string;

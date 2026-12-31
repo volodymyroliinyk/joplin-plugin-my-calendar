@@ -6,6 +6,7 @@
 // Invalid events are silently skipped.
 import {normalizeColorIfHex} from '../utils/colorUtils';
 import {isEventBlockFieldKey, unescapeDescriptionLine} from '../utils/eventBlockFields';
+import {lastClosingFenceEnd} from '../utils/fencedBlocks';
 import {IcsValarm} from '../types/icsTypes';
 import {
     normalizeMonthDay,
@@ -296,7 +297,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
     // Defensive: avoid leaking RegExp.lastIndex across calls (EVENT_BLOCK_RE is /g)
     EVENT_BLOCK_RE.lastIndex = 0;
 
-    while ((m = EVENT_BLOCK_RE.exec(body)) !== null) {
+    const text = body.slice(0, lastClosingFenceEnd(body));
+    while ((m = EVENT_BLOCK_RE.exec(text)) !== null) {
         // IMPORTANT: reset per block (do not leak across blocks)
 
         const block = m[1];
