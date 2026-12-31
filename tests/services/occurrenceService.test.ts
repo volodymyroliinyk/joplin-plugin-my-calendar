@@ -404,3 +404,23 @@ describe('occurrenceService.expandAllInRange isolation', () => {
         expect(result.map((event) => event.id)).toEqual(['good']);
     });
 });
+
+describe('occurrenceService formatter reuse', () => {
+    test('parsing and expanding many recurring events constructs only a few Intl formatters', () => {
+        const spy = jest.spyOn(Intl, 'DateTimeFormat');
+        const body = Array.from({length: 200}, (_, i) => [
+            '```mycalendar-event', `title: e${i}`, 'start: 2026-01-05 10:00:00', 'tz: Europe/Lisbon', 'repeat: weekly',
+            'exdate: 2026-01-12 10:00:00', '```',
+        ].join('\n')).join('\n');
+
+        const events = parseEventsFromBody('n1', '', body);
+        const from = Date.UTC(2026, 0, 1);
+        const first = expandAllInRange(events, from, Date.UTC(2026, 1, 1));
+        const second = expandAllInRange(events, from, Date.UTC(2026, 1, 1));
+
+        expect(first).toHaveLength(200 * 3);
+        expect(second).toEqual(first);
+        expect(spy.mock.calls.length).toBeLessThan(10);
+        spy.mockRestore();
+    });
+});

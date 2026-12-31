@@ -90,7 +90,6 @@ function getFmtYmd(tz: string): Intl.DateTimeFormat {
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
-        hour12: false,
     });
     fmtYmdByTz.set(tz, fmt);
     return fmt;
@@ -107,7 +106,8 @@ function getFmtYmdHms(tz: string): Intl.DateTimeFormat {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
-        hour12: false,
+        // Unlike hour12: false, this never formats midnight as "24" on older Chromium builds.
+        hourCycle: 'h23',
     });
     fmtYmdHmsByTz.set(tz, fmt);
     return fmt;

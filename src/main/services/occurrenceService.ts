@@ -78,13 +78,23 @@ function toUtcOrNull(text: string | undefined, tz: string): number | null {
     return parseDateTimeToUTC(text, tz);
 }
 
-function buildExcludedStartSet(exdates: string[] | undefined, tz: string): Set<number> {
-    const out = new Set<number>();
-    for (const exdate of exdates ?? []) {
+// Cached events are expanded again for every month shown. Keyed by the exdates array, which is
+// never mutated after parsing, so entries disappear together with their event.
+const excludedStartsCache = new WeakMap<string[], { tz: string; starts: Set<number> }>();
+const NO_EXCLUDED_STARTS: ReadonlySet<number> = new Set<number>();
+
+function buildExcludedStartSet(exdates: string[] | undefined, tz: string): ReadonlySet<number> {
+    if (!exdates?.length) return NO_EXCLUDED_STARTS;
+    const cached = excludedStartsCache.get(exdates);
+    if (cached?.tz === tz) return cached.starts;
+
+    const starts = new Set<number>();
+    for (const exdate of exdates) {
         const utc = toUtcOrNull(exdate, tz);
-        if (utc != null) out.add(utc);
+        if (utc != null) starts.add(utc);
     }
-    return out;
+    excludedStartsCache.set(exdates, {tz, starts});
+    return starts;
 }
 
 function zonedTimeToUtcMsOrNull(

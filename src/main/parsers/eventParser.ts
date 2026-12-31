@@ -5,6 +5,7 @@
 // Any invalid syntax, date, or timezone MUST NOT break calendar rendering.
 // Invalid events are silently skipped.
 import {normalizeColorIfHex} from '../utils/colorUtils';
+import {getPartsInTzHms} from '../utils/dateUtils';
 import {isEventBlockFieldKey, unescapeDescriptionLine} from '../utils/eventBlockFields';
 import {lastClosingFenceEnd} from '../utils/fencedBlocks';
 import {IcsValarm} from '../types/icsTypes';
@@ -174,34 +175,8 @@ export function parseDateTimeToUTC(text: string, tz?: string): number | null {
 
     const tzOffsetMs = (utcTs: number, zone: string): number | null => {
         try {
-            const fmt = new Intl.DateTimeFormat('en-US', {
-                timeZone: zone,
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: false,
-            });
-
-            const parts = fmt.formatToParts(new Date(utcTs)).reduce<Record<string, string>>(
-                (a, p) => {
-                    if (p.type !== 'literal') a[p.type] = p.value;
-                    return a;
-                },
-                {}
-            );
-
-            const yy = Number(parts.year);
-            const mm = Number(parts.month) - 1;
-            const dd = Number(parts.day);
-            const h2 = Number(parts.hour);
-            const m2 = Number(parts.minute);
-            const s2 = Number(parts.second);
-
-            const asUtc = Date.UTC(yy, mm, dd, h2, m2, s2);
-            return asUtc - utcTs;
+            const p = getPartsInTzHms(utcTs, zone);
+            return Date.UTC(p.Y, p.M - 1, p.D, p.h, p.m, p.sec) - utcTs;
         } catch {
             return null;
         }
@@ -219,23 +194,8 @@ export function parseDateTimeToUTC(text: string, tz?: string): number | null {
     if (off2 !== off1) utc = wallUtc - off2;
 
     try {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: safeTz,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hourCycle: 'h23',
-        }).formatToParts(new Date(utc)).reduce<Record<string, number>>((acc, part) => {
-            if (part.type !== 'literal') acc[part.type] = Number(part.value);
-            return acc;
-        }, {});
-        if (
-            parts.year !== y || parts.month !== mo || parts.day !== da ||
-            parts.hour !== hh || parts.minute !== mi || parts.second !== ss
-        ) return null;
+        const p = getPartsInTzHms(utc, safeTz);
+        if (p.Y !== y || p.M !== mo || p.D !== da || p.h !== hh || p.m !== mi || p.sec !== ss) return null;
     } catch {
         return null;
     }
