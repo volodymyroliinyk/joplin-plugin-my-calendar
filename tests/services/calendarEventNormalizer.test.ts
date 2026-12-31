@@ -1,3 +1,4 @@
+import {WINDOWS_TIME_ZONES} from '../../src/main/utils/windowsTimeZones';
 import {
     canonicalWeekdays,
     normalizeAllDayDateRange,
@@ -26,6 +27,15 @@ describe('calendarEventNormalizer', () => {
         expect(normalizeWeekdayIndices('WE,MO,WE,XX')).toEqual([0, 2]);
         expect(canonicalWeekdays('WE,MO,WE')).toBe('MO,WE');
         expect(() => canonicalWeekdays('MO,XX', true)).toThrow('Invalid weekday: XX');
+    });
+
+    test('maps every Windows timezone to a zone supported by Intl', () => {
+        expect(normalizeTimeZone('W. Europe Standard Time')).toBe('Europe/Berlin');
+        expect(normalizeTimeZone('FLE Standard Time')).toBe('Europe/Kiev');
+        for (const [windowsName, ianaName] of Object.entries(WINDOWS_TIME_ZONES)) {
+            expect(normalizeTimeZone(windowsName)).toBe(ianaName);
+        }
+        expect(normalizeTimeZone('constructor')).toBeUndefined();
     });
 
     test('normalizes calendar booleans and all-day ranges consistently', () => {

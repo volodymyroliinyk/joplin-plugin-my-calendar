@@ -148,7 +148,7 @@ ICS import is available on desktop.
 4. Select **Import**.
 
 The importer supports common files from Google Calendar, Outlook, Apple Calendar, and other calendar apps. It handles
-all-day events, timezones, repeats, excluded dates, changed or cancelled occurrences, descriptions, colors, and alarms.
+all-day events, IANA and Windows (Outlook) timezones, repeats, excluded dates, changed or cancelled occurrences, descriptions, colors, and alarms.
 
 When you import the same calendar again, the plugin uses event IDs to update existing notes instead of creating copies.
 Text outside the managed event block is kept. You can also choose whether a local event color should be kept.

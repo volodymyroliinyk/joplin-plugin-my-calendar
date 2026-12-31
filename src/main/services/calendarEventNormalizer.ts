@@ -1,20 +1,18 @@
 import {IcsEvent} from '../types/icsTypes';
+import {WINDOWS_TIME_ZONES} from '../utils/windowsTimeZones';
 
 export const REPEAT_FREQUENCIES = ['none', 'daily', 'weekly', 'monthly', 'yearly'] as const;
 export type RepeatFrequency = typeof REPEAT_FREQUENCIES[number];
 
 const WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const TIME_ZONE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-    'Eastern Standard Time': 'America/New_York',
-});
 
 // Constructing Intl.DateTimeFormat is expensive and this runs several times per event.
 const MAX_CACHED_TIME_ZONES = 1000;
 const timeZoneCache = new Map<string, string | undefined>();
 
 function resolveTimeZone(input: string): string | undefined {
-    const timeZone = TIME_ZONE_ALIASES[input] || input;
+    const timeZone = Object.prototype.hasOwnProperty.call(WINDOWS_TIME_ZONES, input) ? WINDOWS_TIME_ZONES[input] : input;
     try {
         new Intl.DateTimeFormat('en-US', {timeZone});
         return timeZone;
