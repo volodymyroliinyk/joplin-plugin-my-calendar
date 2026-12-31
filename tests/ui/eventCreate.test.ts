@@ -467,4 +467,26 @@ describe('src/ui/eventCreate.js', () => {
         settings('#333333');
         expect(picker.value).toBe('#333333');
     });
+
+    describe('suggested date and time', () => {
+        const values = () => ['start-date', 'start-time', 'end-date', 'end-time']
+            .map((id) => (qs(`#mc-event-${id}`) as HTMLInputElement).value);
+        const openAt = (now: string) => {
+            jest.useFakeTimers().setSystemTime(new Date(now));
+            setupDom(true);
+            installWebviewApi();
+            loadEventCreateFresh();
+        };
+        afterEach(() => jest.useRealTimers());
+
+        test.each([
+            ['2026-06-16T12:24:30Z', ['2026-06-16', '12:30', '2026-06-16', '13:30']],
+            ['2026-06-16T12:45:10Z', ['2026-06-16', '12:45', '2026-06-16', '13:45']],
+            ['2026-06-16T22:50:00Z', ['2026-06-16', '23:00', '2026-06-17', '00:00']],
+            ['2026-06-16T23:50:00Z', ['2026-06-17', '00:00', '2026-06-17', '01:00']],
+        ])('at %s the form suggests one hour from the next quarter', (now, expected) => {
+            openAt(now);
+            expect(values()).toEqual(expected);
+        });
+    });
 });

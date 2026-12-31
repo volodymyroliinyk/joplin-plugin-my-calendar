@@ -49,6 +49,7 @@
     };
 
     const DEFAULT_EVENT_COLOR = '#1470d9';
+    const TIME_STEP_MINUTES = 15;
 
     const FALLBACK_TIME_ZONES = [
         'UTC',
@@ -264,8 +265,9 @@
     }
 
     function getLocalParts(offsetMinutes) {
-        const d = new Date(Date.now() + (offsetMinutes || 0) * 60 * 1000);
-        d.setSeconds(0, 0);
+        const d = new Date();
+        // The time lists have 15-minute steps; any other value would fall back to 09:00.
+        d.setMinutes(Math.ceil(d.getMinutes() / TIME_STEP_MINUTES) * TIME_STEP_MINUTES + (offsetMinutes || 0), 0, 0);
         const y = d.getFullYear();
         const m = String(d.getMonth() + 1).padStart(2, '0');
         const day = String(d.getDate()).padStart(2, '0');
@@ -288,7 +290,7 @@
     function fillTimeSelect(selectEl, selectedValue) {
         const previous = selectedValue || selectEl.value || '09:00';
         selectEl.innerHTML = '';
-        for (let total = 0; total < 24 * 60; total += 15) {
+        for (let total = 0; total < 24 * 60; total += TIME_STEP_MINUTES) {
             const h = String(Math.floor(total / 60)).padStart(2, '0');
             const m = String(total % 60).padStart(2, '0');
             const value = `${h}:${m}`;
