@@ -15,4 +15,14 @@ describe('colorUtils', () => {
         expect(normalizeColorIfHex('#AABBCC', {allowShort: true})).toBe('#aabbcc');
         expect(normalizeColorIfHex('DodgerBlue', {allowShort: true})).toBe('DodgerBlue');
     });
+
+    test.each(['rgb(1, 2, 3)', 'rgba(1,2,3,.5)', 'hsl(120deg, 50%, 50%)', 'hsl(120 50% 50% / 0.5)'])(
+        'normalizeColorIfHex keeps the CSS color function %s', (value) => {
+            expect(normalizeColorIfHex(value)).toBe(value);
+        });
+
+    test.each(['url(https://example.com/t.png)', 'red url(x)', 'var(--x)', 'image-set("x")', '#12', 'red;x:y'])(
+        'normalizeColorIfHex drops the unsafe value %s', (value) => {
+            expect(normalizeColorIfHex(value)).toBe('');
+        });
 });

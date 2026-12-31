@@ -1401,7 +1401,7 @@
                     li.className = 'mc-event';
                     const color = document.createElement('span');
                     color.className = 'mc-color';
-                    color.style.background = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
+                    color.style.backgroundColor = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
                     const title = document.createElement('span');
                     title.className = 'mc-title';
                     title.textContent = ev.title || '(without a title)';
@@ -1431,7 +1431,7 @@
 
                         const seg = document.createElement('div');
                         seg.className = 'mc-event-timeline-seg';
-                        seg.style.background = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
+                        seg.style.backgroundColor = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
 
                         const startPct = clampPct(((slice.startUtc - dayStartUtc) / DAY) * 100);
                         const endPct = clampPct(((slice.endUtc - dayStartUtc) / DAY) * 100);

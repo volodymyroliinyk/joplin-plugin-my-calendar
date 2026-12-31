@@ -369,8 +369,8 @@ describe('calendar.js timeline settings', () => {
 
         expect(colorDot).not.toBeNull();
         expect(timelineSeg).not.toBeNull();
-        expect(colorDot?.style.background).toBe('var(--mc-event-color, var(--mc-default-event-color))');
-        expect(timelineSeg?.style.background).toBe('var(--mc-event-color, var(--mc-default-event-color))');
+        expect(colorDot?.style.backgroundColor).toBe('var(--mc-event-color, var(--mc-default-event-color))');
+        expect(timelineSeg?.style.backgroundColor).toBe('var(--mc-event-color, var(--mc-default-event-color))');
     });
 
     test('grouped mode hides empty sections (example: only past events)', () => {
