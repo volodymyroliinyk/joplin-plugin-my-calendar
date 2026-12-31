@@ -373,7 +373,19 @@ function applyImportColors(
     return key;
 }
 
-export async function importIcsIntoNotes(
+let importQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Imports ICS data into notes. Calls run strictly one after another: a manual and a scheduled import
+ * running together would both miss each other's new notes and create duplicates.
+ */
+export function importIcsIntoNotes(...args: Parameters<typeof runIcsImport>): Promise<ImportIcsResult> {
+    const run = importQueue.then(() => runIcsImport(...args));
+    importQueue = run.catch(() => undefined);
+    return run;
+}
+
+async function runIcsImport(
     joplin: Joplin,
     ics: string,
     onStatus?: (text: string) => Promise<void>,

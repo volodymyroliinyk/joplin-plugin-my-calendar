@@ -1683,6 +1683,33 @@ describe('icsImportService.importIcsIntoNotes', () => {
         expect(joplin.data.post).not.toHaveBeenCalled();
     });
 
+    test('concurrent imports of the same event create one note, and a failed import does not block the next', async () => {
+        const notes: any[] = [];
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+        const joplin = mkJoplin({
+            get: jest.fn().mockImplementation(async () => {
+                await tick();
+                return {items: [...notes], has_more: false};
+            }),
+            post: jest.fn().mockImplementation(async (_path, _query, body) => {
+                await tick();
+                const note = {id: `n${notes.length + 1}`, ...body};
+                notes.push(note);
+                return note;
+            }),
+        });
+        const ics = 'BEGIN:VEVENT\nUID:u1\nSUMMARY:Same\nDTSTART:20260110T100000Z\nEND:VEVENT';
+
+        const results = await Promise.allSettled([
+            importIcsIntoNotes(joplin as any, ' '.repeat(MAX_IMPORT_TEXT_LENGTH + 1)),
+            importIcsIntoNotes(joplin as any, ics),
+            importIcsIntoNotes(joplin as any, ics),
+        ]);
+
+        expect(results.map((result) => result.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
+        expect(notes).toHaveLength(1);
+    });
+
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {
         const ics = [
             'BEGIN:VCALENDAR',
