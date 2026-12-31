@@ -23,3 +23,13 @@ tz: Europe/London
 title: Morning Coffee (Local)
 start: 2026-12-30 08:00
 ```
+
+### 4. Using a Windows Timezone Name
+
+Outlook calendars use these names. The IANA name is better for events that you write by hand.
+
+```mycalendar-event
+title: Client Call (Berlin)
+start: 2026-12-30 13:00
+tz: W. Europe Standard Time
+```

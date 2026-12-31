@@ -89,7 +89,7 @@ location: Conference Room B
 Only `start` is required. If `title` is missing, the note title is used.
 
 You can keep normal text before and after the block. You can also add several event blocks to one note. See the
-[examples](./examples) folder for all-day, recurring, timezone, and multi-event notes.
+[examples](./examples) folder for all-day, multi-day, recurring, timezone, to-do, and multi-event notes.
 
 ## Event fields
 
