@@ -13,7 +13,7 @@ import {
 import {syncAlarmsForEvents, ExistingAlarm, AlarmSyncResult, AlarmSyncWarning} from './alarmService';
 import {buildMyCalBlock} from './noteBuilder';
 import {Joplin} from '../types/joplin.interface';
-import {createNote, getAllNotesPaged, NoteItem, updateNote} from './joplinNoteService';
+import {createNote, getAllNotesPaged, getNoteBody, NoteItem, updateNote} from './joplinNoteService';
 import {getIcsImportAlarmsEnabled} from '../settings/settings';
 import {getErrorText} from '../utils/errorUtils';
 import {createSafeTextReporter} from '../utils/statusNotifier';
@@ -332,6 +332,20 @@ function publishCommittedNoteState(
     }
 }
 
+/**
+ * Applies a block edit to the note text as it is now. A large import runs for minutes after the
+ * initial scan, and writing back the scanned text would silently drop anything typed since then.
+ */
+async function applyToLatestBody(
+    joplin: Joplin,
+    noteId: string,
+    scannedBody: string,
+    edit: (body: string) => string,
+): Promise<string> {
+    const latestBody = await getNoteBody(joplin, noteId);
+    return edit(latestBody ?? scannedBody);
+}
+
 function compareExistingNotesForOwnership(a: ExistingNoteRow, b: ExistingNoteRow): number {
     const byId = String(a.id || '').localeCompare(String(b.id || ''));
     if (byId !== 0) return byId;
@@ -468,18 +482,15 @@ async function runIcsImport(
         }
 
         try {
-            const newBody = addExdateToEventBlockByKey(
-                existingMaster.body,
-                cancellation.uid,
-                undefined,
-                cancellation.exdate,
-            );
+            const addExdate = (body: string) =>
+                addExdateToEventBlockByKey(body, cancellation.uid, undefined, cancellation.exdate);
 
-            if (newBody === existingMaster.body) {
+            if (addExdate(existingMaster.body) === existingMaster.body) {
                 skipped++;
                 continue;
             }
 
+            const newBody = await applyToLatestBody(joplin, existingMaster.id, existingMaster.body, addExdate);
             await updateNote(joplin, existingMaster.id, {body: newBody});
             publishCommittedNoteState(existing, noteIdToKeys, existingMaster.id, {body: newBody});
             updated++;
@@ -514,15 +525,15 @@ async function runIcsImport(
                 // because multiple sequential updates to the same note might have occurred
                 const currentBody = existing[key].body;
 
-                const newBody = replaceEventBlockByKey(currentBody, uid, rid, block);
+                const replaceBlock = (body: string) => replaceEventBlockByKey(body, uid, rid, block);
 
                 const patch: Partial<Pick<NoteItem, 'body' | 'title' | 'parent_id'>> = {};
-                const bodyChanged = newBody !== currentBody;
+                const bodyChanged = replaceBlock(currentBody) !== currentBody;
                 const titleChanged = desiredTitle !== title;
                 const parentChanged = !!options.targetFolderId && parent_id !== options.targetFolderId;
 
                 if (bodyChanged) {
-                    patch.body = newBody;
+                    patch.body = await applyToLatestBody(joplin, id, currentBody, replaceBlock);
                 }
 
                 if (titleChanged) {

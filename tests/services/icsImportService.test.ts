@@ -1710,6 +1710,21 @@ describe('icsImportService.importIcsIntoNotes', () => {
         expect(notes).toHaveLength(1);
     });
 
+    test('text added to a note after the scan is kept when its event block is updated', async () => {
+        const scanned = block('title: Old\nstart: 2026-01-10 10:00:00+00:00\n\nuid: u1');
+        const joplin = mkJoplin({
+            get: jest.fn().mockImplementation(async (path: string[]) => path.length === 2
+                ? {id: 'n1', body: `${scanned}\n\nTyped during the import`}
+                : {items: [{id: 'n1', title: 'Old', body: scanned}], has_more: false}),
+        });
+
+        await importIcsIntoNotes(joplin as any, 'BEGIN:VEVENT\nUID:u1\nSUMMARY:New\nDTSTART:20260110T100000Z\nEND:VEVENT');
+
+        const patch = joplin.data.put.mock.calls[0][2];
+        expect(patch.body).toContain('title: New');
+        expect(patch.body).toContain('Typed during the import');
+    });
+
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {
         const ics = [
             'BEGIN:VCALENDAR',
