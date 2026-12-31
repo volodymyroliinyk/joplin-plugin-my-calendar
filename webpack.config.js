@@ -5,7 +5,7 @@ const webpack = require('webpack');
 
 /** @type {import('webpack').Configuration} */
 module.exports = {
-    mode: 'development',
+    mode: 'production',
     target: 'node', // Joplin plugin runtime (desktop); mobile runner
 
     // One entry - canonical for Joplin plugins
