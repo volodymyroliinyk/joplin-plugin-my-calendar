@@ -19,7 +19,7 @@
 //
 // Recommendation: run with TZ=UTC (you already have it in scripts).
 
-import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
+import {importIcsIntoNotes, MAX_IMPORT_EVENTS, MAX_IMPORT_TEXT_LENGTH} from '../../src/main/services/icsImportService';
 import * as settings from '../../src/main/settings/settings';
 
 // Mock settings to control getIcsImportAlarmsEnabled
@@ -1670,6 +1670,17 @@ describe('icsImportService.importIcsIntoNotes', () => {
 
         expect(joplin.data.post).not.toHaveBeenCalled();
         expect(result.warnings).toEqual([expect.objectContaining({code: 'event_uid_too_long', inputIndex: 0})]);
+    });
+
+    test('rejects oversized input before reading or writing any note', async () => {
+        const joplin = mkJoplin();
+        const tooManyEvents = 'BEGIN:VEVENT\nUID:a\nEND:VEVENT\n'.repeat(MAX_IMPORT_EVENTS + 1);
+
+        await expect(importIcsIntoNotes(joplin as any, tooManyEvents)).rejects.toThrow('the maximum is 20000');
+        await expect(importIcsIntoNotes(joplin as any, ' '.repeat(MAX_IMPORT_TEXT_LENGTH + 1))).rejects.toThrow('too large');
+
+        expect(joplin.data.get).not.toHaveBeenCalled();
+        expect(joplin.data.post).not.toHaveBeenCalled();
     });
 
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {

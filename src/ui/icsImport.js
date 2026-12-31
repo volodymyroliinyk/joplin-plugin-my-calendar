@@ -31,6 +31,9 @@
         manualImportColorCustomized: 'mycalendar_manual_import_color_customized',
     };
 
+    // Keep in sync with MAX_IMPORT_TEXT_LENGTH in icsImportService.ts.
+    const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
+
     const LEGACY_DEFAULT_IMPORT_COLOR = '#1470d9';
 
     const MSG = Object.freeze({
@@ -506,6 +509,10 @@
 
             const f = fileInput.files && fileInput.files[0];
             if (!f) return uiLogger.log('No file selected.');
+            if (f.size > MAX_IMPORT_FILE_BYTES) {
+                fileName.textContent = 'File is too large (maximum 20 MB)';
+                return uiLogger.warn('File is too large to import.');
+            }
 
             const targetFolderId = String(folderSelect.value || '').trim();
             if (!targetFolderId) return uiLogger.log('Select a target notebook first.');

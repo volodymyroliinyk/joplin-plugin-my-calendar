@@ -113,6 +113,9 @@ type PreparedImportEvents = {
 };
 
 const CREATE_NOTES_CONCURRENCY = 6;
+export const MAX_IMPORT_TEXT_LENGTH = 20 * 1024 * 1024;
+// Each event becomes a synced note, so an accidental huge feed is hard to undo.
+export const MAX_IMPORT_EVENTS = 20_000;
 // Real feeds use well under 300 characters. Truncating would break event identity, so skip instead.
 const MAX_UID_LENGTH = 1024;
 
@@ -393,7 +396,11 @@ export async function importIcsIntoNotes(
         fallbackColor: options.fallbackColor,
     };
 
+    if (ics.length > MAX_IMPORT_TEXT_LENGTH) throw new Error('ICS data is too large (maximum 20 MB)');
     const eventsRaw = parseImportText(ics);
+    if (eventsRaw.length > MAX_IMPORT_EVENTS) {
+        throw new Error(`ICS data contains ${eventsRaw.length} events; the maximum is ${MAX_IMPORT_EVENTS}`);
+    }
     const {
         events,
         cancelledExceptions,

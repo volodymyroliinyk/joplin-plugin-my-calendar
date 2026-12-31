@@ -153,6 +153,8 @@ all-day events, timezones, repeats, excluded dates, changed or cancelled occurre
 When you import the same calendar again, the plugin uses event IDs to update existing notes instead of creating copies.
 Text outside the managed event block is kept. You can also choose whether a local event color should be kept.
 
+One import can contain up to 20 MB and 20,000 events. Scheduled downloads are limited to 5 MB.
+
 ### Scheduled import
 
 On desktop, the plugin can download and import ICS files from HTTPS URLs. Add pairs in **My Calendar settings**:
