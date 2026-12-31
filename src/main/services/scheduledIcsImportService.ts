@@ -71,30 +71,22 @@ function isDesktopPlatform(platform: unknown): boolean {
     return String(platform ?? '').toLowerCase() !== 'mobile';
 }
 
-function maskUrlQuery(url: string): string {
-    const raw = String(url || '').trim();
-    if (!raw) return raw;
-
+/**
+ * Private ICS links often carry their secret in the path (e.g. Google's ".../private-<token>/basic.ics"),
+ * so only the host is safe to show in logs and toasts.
+ */
+function maskUrl(url: string): string {
     try {
-        const parsed = new URL(raw);
-        if (!parsed.search) return parsed.toString();
-
-        const redacted = new URLSearchParams();
-        const source = new URLSearchParams(parsed.search);
-        for (const [key] of source.entries()) {
-            redacted.append(key, '[redacted]');
-        }
-        parsed.search = redacted.toString() ? `?${redacted.toString()}` : '';
-        return parsed.toString();
+        const parsed = new URL(url);
+        return `${parsed.protocol}//${parsed.host}/[redacted]`;
     } catch {
-        return raw;
+        return '[redacted URL]';
     }
 }
 
-function maskUrlQueryInText(text: string, url: string): string {
+function maskUrlInText(text: string, url: string): string {
     if (!text || !url) return text;
-    const masked = maskUrlQuery(url);
-    return text.split(url).join(masked);
+    return text.split(url).join(maskUrl(url));
 }
 
 function buildImportDoneText(notebookTitle: string, result: ImportSummary): string {
@@ -254,7 +246,7 @@ export async function startScheduledIcsImport(
 
             for (const entry of entries) {
                 const url = entry.url;
-                const safeUrl = maskUrlQuery(url);
+                const safeUrl = maskUrl(url);
                 try {
                     if (!isCurrentVersion(version)) return;
                     const {folderId, reason} = resolveFolderIdByTitle(folders, entry.notebookTitle);
@@ -295,10 +287,10 @@ export async function startScheduledIcsImport(
                     }
                 } catch (error) {
                     summary.errors += 1;
-                    const errText = getErrorText(error);
-                    warn('scheduledIcsImport', `Failed to import ${safeUrl}:`, error);
+                    // Log the masked text only: the raw error object may contain the private URL.
+                    const safeErrorText = maskUrlInText(getErrorText(error), url);
+                    warn('scheduledIcsImport', `Failed to import ${safeUrl}: ${safeErrorText}`);
                     if (isCurrentVersion(version)) {
-                        const safeErrorText = maskUrlQueryInText(errText, url);
                         warn('scheduledIcsImport', `Scheduled ICS import failed for ${entry.notebookTitle}: ${safeErrorText}`);
                         await showScheduledImportErrorToast(entry.notebookTitle, safeErrorText);
                     }

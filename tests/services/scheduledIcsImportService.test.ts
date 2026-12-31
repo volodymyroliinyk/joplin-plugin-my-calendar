@@ -41,7 +41,7 @@ import {getAllFolders, resolveFolderIdByTitle} from '../../src/main/services/fol
 import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
 import {invalidateAllEventsCache} from '../../src/main/services/eventsCache';
 import {showToast} from '../../src/main/utils/toast';
-import {dbg, log} from '../../src/main/utils/logger';
+import {dbg, log, warn} from '../../src/main/utils/logger';
 
 describe('scheduledIcsImportService', () => {
     beforeEach(() => {
@@ -411,7 +411,7 @@ describe('scheduledIcsImportService', () => {
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1}));
     });
 
-    test('masks query params in error toast text when an error message includes the URL', async () => {
+    test('masks the URL in error toast text when an error message includes the URL', async () => {
         const url = 'https://example.com/a.ics?token=secret&user=alice';
         (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([
             {url, notebookTitle: 'Work'},
@@ -426,12 +426,12 @@ describe('scheduledIcsImportService', () => {
 
         expect(showToast).toHaveBeenCalledWith(
             'error',
-            'Scheduled ICS import failed for Work: Failed to fetch https://example.com/a.ics?token=%5Bredacted%5D&user=%5Bredacted%5D',
+            'Scheduled ICS import failed for Work: Failed to fetch https://example.com/[redacted]',
             5000,
         );
     });
 
-    test('masks query params in scheduled import logs', async () => {
+    test('masks URLs in scheduled import logs', async () => {
         (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([
             {url: 'https://example.com/a.ics?token=secret', notebookTitle: 'Work'},
         ]);
@@ -460,11 +460,30 @@ describe('scheduledIcsImportService', () => {
 
         expect(log).toHaveBeenCalledWith(
             'scheduledIcsImport',
-            'Downloading ICS from https://example.com/a.ics?token=%5Bredacted%5D',
+            'Downloading ICS from https://example.com/[redacted]',
         );
         expect(dbg).toHaveBeenCalledWith(
             'scheduledIcsImport',
-            '[https://example.com/a.ics?token=%5Bredacted%5D] Parsed 0 VEVENT(s)',
+            '[https://example.com/[redacted]] Parsed 0 VEVENT(s)',
         );
+    });
+
+    test('never logs a secret that is part of the URL path', async () => {
+        const url = 'https://user:pass@calendar.google.com/calendar/ical/me/private-SECRET/basic.ics';
+        (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([{url, notebookTitle: 'Work'}]);
+        const downloadIcs = jest.fn().mockRejectedValue(new Error(`Failed to fetch ${url}`));
+        const controller = await startScheduledIcsImport(
+            {versionInfo: jest.fn().mockResolvedValue({platform: 'desktop'})} as any, {downloadIcs},
+        );
+
+        await controller.runNow();
+
+        const output = [log, warn, dbg, showToast]
+            .flatMap((fn) => (fn as jest.Mock).mock.calls.flat())
+            .map((arg) => (arg instanceof Error ? arg.message : String(arg)))
+            .join('\n');
+        expect(output).toContain('https://calendar.google.com/[redacted]');
+        expect(output).not.toMatch(/SECRET|pass@/);
+        controller.stop();
     });
 });
