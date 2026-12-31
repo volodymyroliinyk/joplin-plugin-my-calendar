@@ -27,6 +27,8 @@ type NotesPage = {
 
 const NOTE_FIELDS = ['id', 'title', 'body', 'is_todo', 'todo_completed'] as const;
 const PAGE_LIMIT = 100;
+// Bounds retries when invalidations keep arriving faster than the notes can be read.
+const MAX_REBUILD_ATTEMPTS = 5;
 
 const eventCacheByNote = new Map<string, EventInput[]>();
 let allEventsCache: EventInput[] | null = null;
@@ -214,9 +216,17 @@ export async function rebuildAllEventsCache(joplin: JoplinLike): Promise<void> {
     }
 }
 
+/** False when the last read failed or was superseded, so derived results must not be cached. */
+export function isEventsCacheReady(): boolean {
+    return allEventsCache !== null && !lastRebuildFailed;
+}
+
 export async function ensureAllEventsCache(joplin: JoplinLike): Promise<EventInput[]> {
-    if (!allEventsCache || lastRebuildFailed) {
+    // A rebuild discards its result when the cache is invalidated while it runs (e.g. by a sync),
+    // so keep rebuilding until a result is committed instead of reporting an empty calendar.
+    for (let attempt = 0; attempt < MAX_REBUILD_ATTEMPTS && !isEventsCacheReady(); attempt++) {
         await rebuildAllEventsCache(joplin);
+        if (lastRebuildFailed) break;
     }
     return allEventsCache || [];
 }

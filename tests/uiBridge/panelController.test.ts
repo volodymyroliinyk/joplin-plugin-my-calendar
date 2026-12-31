@@ -17,6 +17,7 @@ jest.mock('../../src/main/services/eventsCache', () => ({
     ensureAllEventsCache: jest.fn(),
     getEventsCacheVersion: jest.fn(),
     invalidateAllEventsCache: jest.fn(),
+    isEventsCacheReady: jest.fn(),
 }));
 
 jest.mock('../../src/main/services/icsImportService', () => ({
@@ -42,7 +43,8 @@ jest.mock('../../src/main/utils/logger', () => ({
 import {
     ensureAllEventsCache,
     getEventsCacheVersion,
-    invalidateAllEventsCache
+    invalidateAllEventsCache,
+    isEventsCacheReady,
 } from '../../src/main/services/eventsCache';
 import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
 import {createCalendarEventNote} from '../../src/main/services/eventNoteService';
@@ -119,6 +121,7 @@ async function setup() {
 beforeEach(() => {
     jest.clearAllMocks();
     (getEventsCacheVersion as jest.Mock).mockReturnValue(1);
+    (isEventsCacheReady as jest.Mock).mockReturnValue(true);
 });
 
 describe('panelController', () => {
@@ -212,6 +215,22 @@ describe('panelController', () => {
         expect(postMessage).toHaveBeenLastCalledWith('panel-1', {
             name: 'rangeEvents',
             events: [{id: 'expanded'}],
+        });
+    });
+
+    test('requestRangeEvents -> does not cache a range built from an unready events cache', async () => {
+        const {handler, postMessage} = await setup();
+        (isEventsCacheReady as jest.Mock).mockReturnValueOnce(false);
+        (ensureAllEventsCache as jest.Mock)
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([{id: 'recovered'}]);
+
+        await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
+        await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
+
+        expect(postMessage).toHaveBeenLastCalledWith('panel-1', {
+            name: 'rangeEvents',
+            events: [{id: 'recovered'}],
         });
     });
 

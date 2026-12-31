@@ -526,6 +526,39 @@ describe('eventsCache.ts', () => {
         expect(parseEventsFromBody).not.toHaveBeenCalled();
     });
 
+    test('ensureAllEventsCache rebuilds again when invalidated during the rebuild', async () => {
+        const parseEventsFromBody = jest.fn().mockReturnValue([
+            {id: 'note-1', title: 'Fresh', startText: '2025-01-01T00:00:00Z', startUtc: 1},
+        ]);
+        const mod = await loadModuleWithMockedParser({parseEventsFromBody});
+        const page = {items: [{id: 'note-1', title: 'Note', body: 'body'}], has_more: false};
+        const get = jest.fn()
+            .mockImplementationOnce(async () => {
+                mod.invalidateAllEventsCache();
+                return page;
+            })
+            .mockResolvedValue(page);
+
+        const all = await mod.ensureAllEventsCache(mkJoplin(get));
+
+        expect(all.map((event) => event.title)).toEqual(['Fresh']);
+        expect(mod.isEventsCacheReady()).toBe(true);
+        expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    test('ensureAllEventsCache gives up after bounded retries and reports the cache as not ready', async () => {
+        const mod = await loadModuleWithMockedParser({parseEventsFromBody: jest.fn().mockReturnValue([])});
+        const get = jest.fn().mockImplementation(async () => {
+            mod.invalidateAllEventsCache();
+            return {items: [], has_more: false};
+        });
+
+        await expect(mod.ensureAllEventsCache(mkJoplin(get))).resolves.toEqual([]);
+
+        expect(get).toHaveBeenCalledTimes(5);
+        expect(mod.isEventsCacheReady()).toBe(false);
+    });
+
     test('refreshNoteCache bumps cache version so range-level caches can invalidate', async () => {
         const parseEventsFromBody = jest.fn()
             .mockReturnValueOnce([

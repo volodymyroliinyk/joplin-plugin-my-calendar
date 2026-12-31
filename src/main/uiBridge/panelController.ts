@@ -1,6 +1,11 @@
 // src/main/uiBridge/panelController.ts
 
-import {ensureAllEventsCache, getEventsCacheVersion, invalidateAllEventsCache} from '../services/eventsCache';
+import {
+    ensureAllEventsCache,
+    getEventsCacheVersion,
+    invalidateAllEventsCache,
+    isEventsCacheReady,
+} from '../services/eventsCache';
 import {importIcsIntoNotes} from '../services/icsImportService';
 import {showToast} from '../utils/toast';
 import {pushUiSettings} from './uiSettings';
@@ -343,7 +348,7 @@ export async function registerCalendarPanelController(
         const all = await ensureAllEventsCache(joplin);
         const nextVersion = getEventsCacheVersion();
         const events = helpers.expandAllInRange(all, fromUtc, toUtc);
-        rangeEventsCache.set(key, {version: nextVersion, events});
+        if (isEventsCacheReady()) rangeEventsCache.set(key, {version: nextVersion, events});
         return events;
     };
 
