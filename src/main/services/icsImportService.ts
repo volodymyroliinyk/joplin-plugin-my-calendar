@@ -95,6 +95,19 @@ type ImportIcsOptions = {
     existingNotesFolderId?: string;
 };
 
+/**
+ * Notes with calendar blocks, shared by consecutive imports so that several feeds need one scan.
+ * Writes made by the imports themselves are applied to the rows.
+ */
+export type ImportNotesSnapshot = {
+    rows: ExistingNoteRow[] | null;
+    revision: number;
+};
+
+export type ImportContext = {
+    snapshot?: ImportNotesSnapshot;
+};
+
 type PendingCreate = {
     key: string;
     desiredTitle: string;
@@ -387,6 +400,48 @@ function applyImportColors(
     return key;
 }
 
+export function createImportNotesSnapshot(): ImportNotesSnapshot {
+    return {rows: null, revision: 0};
+}
+
+// Changes with every import, so a snapshot notices imports that did not go through it.
+let importRevision = 0;
+
+async function loadExistingNotes(joplin: Joplin): Promise<ExistingNoteRow[]> {
+    const fields = ['id', 'title', 'body', 'parent_id', 'todo_due', 'todo_completed', 'is_todo'];
+    const notes: ExistingNoteRow[] = await getAllNotesPaged(joplin, fields);
+    return notes.filter((note) => typeof note.body === 'string' && note.body.includes('```mycalendar-'));
+}
+
+/** Wraps the data API so that successful note writes are mirrored in the given rows. */
+function trackNoteWrites(joplin: Joplin, rows: ExistingNoteRow[]): Joplin {
+    const isNote = (path: string[]) => path[0] === 'notes' && path.length === 2;
+    return {
+        settings: joplin.settings,
+        data: {
+            get: (path: string[], query?: unknown) => joplin.data.get(path, query),
+            post: async (path: string[], query: unknown, body: unknown) => {
+                const created = await joplin.data.post(path, query, body);
+                if (path[0] === 'notes' && path.length === 1 && created?.id) {
+                    rows.push({...(body as Partial<ExistingNoteRow>), id: created.id});
+                }
+                return created;
+            },
+            put: async (path: string[], query: unknown, body: unknown) => {
+                const result = await joplin.data.put(path, query, body);
+                const row = isNote(path) ? rows.find((candidate) => candidate.id === path[1]) : undefined;
+                if (row) Object.assign(row, body);
+                return result;
+            },
+            delete: async (path: string[]) => {
+                await joplin.data.delete(path);
+                const index = isNote(path) ? rows.findIndex((candidate) => candidate.id === path[1]) : -1;
+                if (index >= 0) rows.splice(index, 1);
+            },
+        },
+    } as unknown as Joplin;
+}
+
 let importQueue: Promise<unknown> = Promise.resolve();
 
 /**
@@ -400,7 +455,7 @@ export function importIcsIntoNotes(...args: Parameters<typeof runIcsImport>): Pr
 }
 
 async function runIcsImport(
-    joplin: Joplin,
+    joplinApi: Joplin,
     ics: string,
     onStatus?: (text: string) => Promise<void>,
     targetFolderId?: string,
@@ -408,6 +463,7 @@ async function runIcsImport(
     fallbackColor?: string,
     importAlarmRangeDays?: number,
     existingNotesFolderId?: string,
+    context: ImportContext = {},
 ): Promise<ImportIcsResult> {
     const say = createSafeTextReporter(onStatus);
     const options = buildImportOptions(
@@ -435,9 +491,17 @@ async function runIcsImport(
     } = prepareImportedEvents(eventsRaw);
     await say(`Parsed ${events.length} VEVENT(s)`);
 
-    const noteFields = ['id', 'title', 'body', 'parent_id', 'todo_due', 'todo_completed', 'is_todo'];
-    const allNotes = await getAllNotesPaged(joplin, noteFields);
+    const {snapshot} = context;
+    const allNotes = snapshot?.rows && snapshot.revision === importRevision
+        ? snapshot.rows
+        : await loadExistingNotes(joplinApi);
     allNotes.sort(compareExistingNotesForOwnership);
+    importRevision++;
+    if (snapshot) {
+        snapshot.rows = allNotes;
+        snapshot.revision = importRevision;
+    }
+    const joplin = snapshot ? trackNoteWrites(joplinApi, allNotes) : joplinApi;
 
     const {
         existingByKey: existing,

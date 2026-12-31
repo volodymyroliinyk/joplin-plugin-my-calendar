@@ -19,7 +19,7 @@
 //
 // Recommendation: run with TZ=UTC (you already have it in scripts).
 
-import {importIcsIntoNotes, MAX_IMPORT_EVENTS, MAX_IMPORT_TEXT_LENGTH} from '../../src/main/services/icsImportService';
+import {createImportNotesSnapshot, importIcsIntoNotes, MAX_IMPORT_EVENTS, MAX_IMPORT_TEXT_LENGTH} from '../../src/main/services/icsImportService';
 import * as settings from '../../src/main/settings/settings';
 
 // Mock settings to control getIcsImportAlarmsEnabled
@@ -1723,6 +1723,46 @@ describe('icsImportService.importIcsIntoNotes', () => {
         const patch = joplin.data.put.mock.calls[0][2];
         expect(patch.body).toContain('title: New');
         expect(patch.body).toContain('Typed during the import');
+    });
+
+    describe('shared notes snapshot', () => {
+        const ics = (title: string, uid = 'u1') =>
+            `BEGIN:VEVENT\nUID:${uid}\nSUMMARY:${title}\nDTSTART:20260110T100000Z\nEND:VEVENT`;
+        const setup = () => {
+            const joplin = mkJoplin({
+                get: jest.fn().mockResolvedValue({items: [], has_more: false}),
+                post: jest.fn().mockResolvedValue({id: 'n1'}),
+            });
+            const snapshot = createImportNotesSnapshot();
+            const run = (text: string, shared = true) => importIcsIntoNotes(
+                joplin as any, text, undefined, 'f', true, undefined, undefined, undefined, shared ? {snapshot} : undefined,
+            );
+            const scans = () => joplin.data.get.mock.calls.filter(([path]) => path.length === 1).length;
+            return {joplin, run, scans};
+        };
+
+        test('later feeds reuse the scan and see notes written by earlier feeds', async () => {
+            const {joplin, run, scans} = setup();
+
+            await run(ics('First'));
+            const updated = await run(ics('Second'));
+            const unchanged = await run(ics('Second'));
+
+            expect(scans()).toBe(1);
+            expect(joplin.data.post).toHaveBeenCalledTimes(1);
+            expect(updated).toMatchObject({added: 0, updated: 1});
+            expect(unchanged).toMatchObject({updated: 0, skipped: 1});
+        });
+
+        test('is rescanned after an import that did not use it', async () => {
+            const {run, scans} = setup();
+
+            await run(ics('First'));
+            await run(ics('Manual', 'u2'), false);
+            await run(ics('First'));
+
+            expect(scans()).toBe(3);
+        });
     });
 
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {

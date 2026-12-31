@@ -7,7 +7,7 @@ import {
     getDefaultEventColor,
 } from '../settings/settings';
 import {getAllFolders, resolveFolderIdByTitle} from './folderService';
-import {importIcsIntoNotes} from './icsImportService';
+import {createImportNotesSnapshot, importIcsIntoNotes} from './icsImportService';
 import {invalidateAllEventsCache} from './eventsCache';
 import {Joplin} from '../types/joplin.interface';
 import {dbg, err, log, warn} from '../utils/logger';
@@ -65,6 +65,10 @@ function mergeSummary(target: ImportSummary, next: ImportSummary): ImportSummary
     target.alarmsUpdated += next.alarmsUpdated;
     target.issues += next.issues;
     return target;
+}
+
+function hasNoteChanges(result: ImportSummary): boolean {
+    return result.added + result.updated + result.alarmsCreated + result.alarmsDeleted + result.alarmsUpdated > 0;
 }
 
 function isDesktopPlatform(platform: unknown): boolean {
@@ -235,7 +239,8 @@ export async function startScheduledIcsImport(
             resolveRunningCompletion = resolve;
         });
         const summary = emptySummary();
-        let importedAtLeastOne = false;
+        const snapshot = createImportNotesSnapshot();
+        let notesChanged = false;
         try {
             const entries = await getScheduledIcsImportEntries(joplin);
             if (!entries.length) return;
@@ -274,8 +279,10 @@ export async function startScheduledIcsImport(
                         true,
                         defaultEventColor || undefined,
                         importAlarmRangeDays,
+                        undefined,
+                        {snapshot},
                     );
-                    importedAtLeastOne = true;
+                    if (hasNoteChanges(result)) notesChanged = true;
                     mergeSummary(summary, result);
                     log(
                         'scheduledIcsImport',
@@ -300,7 +307,7 @@ export async function startScheduledIcsImport(
         } catch (error) {
             err('scheduledIcsImport', 'Scheduled ICS import cycle failed:', error);
         } finally {
-            if (importedAtLeastOne) {
+            if (notesChanged) {
                 invalidateAllEventsCache();
                 try {
                     await options.onAfterImport?.(summary);

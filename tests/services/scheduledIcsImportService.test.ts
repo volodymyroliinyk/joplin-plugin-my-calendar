@@ -9,6 +9,7 @@ jest.mock('../../src/main/settings/settings', () => ({
 
 jest.mock('../../src/main/services/icsImportService', () => ({
     importIcsIntoNotes: jest.fn(),
+    createImportNotesSnapshot: jest.fn(() => ({rows: null, revision: 0})),
 }));
 
 jest.mock('../../src/main/services/folderService', () => ({
@@ -99,6 +100,8 @@ describe('scheduledIcsImportService', () => {
             true,
             undefined,
             30,
+            undefined,
+            expect.objectContaining({snapshot: expect.anything()}),
         );
         expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
         expect(showToast).toHaveBeenCalledWith(
@@ -252,6 +255,8 @@ describe('scheduledIcsImportService', () => {
             true,
             '#00ff00',
             30,
+            undefined,
+            expect.objectContaining({snapshot: expect.anything()}),
         );
     });
 
@@ -484,6 +489,30 @@ describe('scheduledIcsImportService', () => {
             .join('\n');
         expect(output).toContain('https://calendar.google.com/[redacted]');
         expect(output).not.toMatch(/SECRET|pass@/);
+        controller.stop();
+    });
+
+    test('an unchanged cycle shares one snapshot between feeds and keeps the cache and the panel as they are', async () => {
+        (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([
+            {url: 'https://example.com/a.ics', notebookTitle: 'Work'},
+            {url: 'https://example.com/b.ics', notebookTitle: 'Work'},
+        ]);
+        (importIcsIntoNotes as jest.Mock).mockResolvedValue({
+            added: 0, updated: 0, skipped: 9, errors: 0,
+            alarmsCreated: 0, alarmsDeleted: 0, alarmsUpdated: 0, issues: 0,
+        });
+        const onAfterImport = jest.fn();
+        const controller = await startScheduledIcsImport(
+            {versionInfo: jest.fn().mockResolvedValue({platform: 'desktop'})} as any,
+            {downloadIcs: jest.fn().mockResolvedValue('ICS'), onAfterImport},
+        );
+
+        await controller.runNow();
+
+        const contexts = (importIcsIntoNotes as jest.Mock).mock.calls.map((call) => call[8]);
+        expect(contexts[0].snapshot).toBe(contexts[1].snapshot);
+        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(onAfterImport).not.toHaveBeenCalled();
         controller.stop();
     });
 });
