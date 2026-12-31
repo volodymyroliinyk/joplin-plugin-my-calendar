@@ -11,6 +11,8 @@ import {
     isValidHexColor,
     isValidJoplinNoteId,
 } from '../../src/main/services/noteBuilder';
+import {parseEventsFromBody} from '../../src/main/parsers/eventParser';
+import {extractAllEventKeysFromBody} from '../../src/main/utils/joplinUtils';
 
 describe('noteBuilder', () => {
 
@@ -116,6 +118,24 @@ describe('noteBuilder', () => {
             });
             expect(block).toContain("description: Line 1\n'''\nLine 2");
             expect(block.trimEnd().endsWith('```')).toBe(true);
+        });
+
+        test('description text cannot override event fields and survives a round trip', () => {
+            const description = [
+                'Invitation', 'Title: Fake', '  Location: Zoom', 'Start: 2030-05-05 10:00', 'UID: other',
+                '\\uid: literal backslash', 'Agenda: demo', 'https://example.com/join', 'Bye',
+            ].join('\n');
+            const block = buildMyCalBlock({
+                title: 'Real', location: 'Room 1', start: '2026-01-10 10:00:00+00:00', uid: 'u1', description,
+            });
+
+            const [event] = parseEventsFromBody('n1', '', block);
+
+            expect(event).toMatchObject({
+                title: 'Real', location: 'Room 1', startText: '2026-01-10 10:00:00+00:00', uid: 'u1',
+            });
+            expect(event.description?.trimEnd()).toBe(description);
+            expect(extractAllEventKeysFromBody(block)).toEqual(['u1|']);
         });
 
         test('includes recurrence_id only when uid is present', () => {

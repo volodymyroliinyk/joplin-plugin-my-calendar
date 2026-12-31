@@ -1641,6 +1641,27 @@ describe('icsImportService.importIcsIntoNotes', () => {
         expect(result.warnings).toBeUndefined();
     });
 
+    test('repeated import of an event whose description contains "UID:" does not create duplicates', async () => {
+        const ics = [
+            'BEGIN:VEVENT', 'UID:u1', 'SUMMARY:Real', 'DTSTART:20260110T100000Z',
+            'DESCRIPTION:Invite\\nUID: other\\nTitle: Fake', 'END:VEVENT',
+        ].join('\n');
+        const first = mkJoplin({
+            get: jest.fn().mockResolvedValue({items: [], has_more: false}),
+            post: jest.fn().mockResolvedValue({id: 'n1'}),
+        });
+        await importIcsIntoNotes(first as any, ics);
+        const created = first.data.post.mock.calls[0][2];
+
+        const second = mkJoplin({
+            get: jest.fn().mockResolvedValue({items: [{id: 'n1', ...created}], has_more: false}),
+        });
+        const result = await importIcsIntoNotes(second as any, ics);
+
+        expect(second.data.post).not.toHaveBeenCalled();
+        expect(result).toMatchObject({added: 0, updated: 0, skipped: 1});
+    });
+
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {
         const ics = [
             'BEGIN:VCALENDAR',

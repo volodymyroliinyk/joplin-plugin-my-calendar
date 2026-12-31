@@ -63,6 +63,11 @@ describe('joplinUtils', () => {
             });
         });
 
+        test('prefers the trailing identity over "uid:" text in an unescaped description', () => {
+            const inner = ['description: Invite', 'UID: from-description', '', 'uid: real'].join('\n');
+            expect(parseUidAndRecurrence(inner)).toEqual({uid: 'real', recurrence_id: ''});
+        });
+
         test('returns uid undefined if missing; recurrence_id empty string if missing', () => {
             const inner = 'recurrence_id: 20250131T010203Z';
             expect(parseUidAndRecurrence(inner)).toEqual({

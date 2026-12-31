@@ -2,6 +2,7 @@
 
 import {IcsEvent, IcsValarm} from '../types/icsTypes';
 import {normalizeHexColor} from '../utils/colorUtils';
+import {escapeDescriptionLines} from '../utils/eventBlockFields';
 import {normalizeIcsEvent} from './calendarEventNormalizer';
 
 const MAX_TITLE_LEN = 500;
@@ -143,8 +144,11 @@ export function buildMyCalBlock(input: IcsEvent): string {
 
     if (ev.description) {
         // Description can be multiline in ICS.
-        // We sanitize to prevent breaking ``` but keep newlines.
-        pushKV(lines, 'description', ev.description, {singleLine: false, maxLen: MAX_DESCRIPTION_LEN});
+        // We sanitize to prevent breaking ``` but keep newlines, and escape lines that look like fields.
+        const description = sanitizeForMarkdownBlock(ev.description, false)
+            .replace(/\r\n?/g, '\n')
+            .slice(0, MAX_DESCRIPTION_LEN);
+        if (description) lines.push(`description: ${escapeDescriptionLines(description)}`);
     }
 
     if (canonicalValarms.length) {

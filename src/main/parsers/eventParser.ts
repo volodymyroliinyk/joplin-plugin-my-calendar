@@ -5,6 +5,7 @@
 // Any invalid syntax, date, or timezone MUST NOT break calendar rendering.
 // Invalid events are silently skipped.
 import {normalizeColorIfHex} from '../utils/colorUtils';
+import {isEventBlockFieldKey, unescapeDescriptionLine} from '../utils/eventBlockFields';
 import {IcsValarm} from '../types/icsTypes';
 import {
     normalizeMonthDay,
@@ -307,7 +308,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
 
         for (const rawLine of lines) {
             const kv = parseKeyVal(rawLine);
-            if (kv) {
+            // Inside a description, unknown keys such as "https:" or "Agenda:" are plain text.
+            if (kv && (!currentKey || isEventBlockFieldKey(kv[0]))) {
                 const [k, v] = kv;
                 if (k === 'exdate') {
                     appendParsedExdate(fields, v);
@@ -321,7 +323,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
             }
             if (currentKey && multilineKeys.has(currentKey)) {
                 const existing = fields[currentKey] ?? '';
-                fields[currentKey] = existing ? `${existing}\n${rawLine}` : rawLine;
+                const line = unescapeDescriptionLine(rawLine);
+                fields[currentKey] = existing ? `${existing}\n${line}` : line;
             }
         }
 

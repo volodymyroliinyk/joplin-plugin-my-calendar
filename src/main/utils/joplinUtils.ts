@@ -23,12 +23,18 @@ export function makeEventKey(uid: string, recurrenceId?: string): string {
 }
 
 export function parseUidAndRecurrence(inner: string): { uid?: string; recurrence_id?: string } {
-    const uidM = inner.match(/^[ \t]*uid[ \t]*:[ \t]*(.*?)[ \t]*$/im);
-    const ridM = inner.match(/^[ \t]*recurrence_id[ \t]*:[ \t]*(.*?)[ \t]*$/im);
-    return {
-        uid: uidM?.[1]?.trim() || undefined,
-        recurrence_id: (ridM?.[1] ?? '').trim(),
-    };
+    let uid = '';
+    let recurrenceId = '';
+    // The last value wins, as in the event parser: the plugin writes the real identity after the
+    // description, whose text may itself contain "uid:" in notes created by older versions.
+    for (const line of inner.split(/\r?\n/)) {
+        const m = line.match(/^[ \t]*(uid|recurrence_id)[ \t]*:(.*)$/i);
+        if (!m) continue;
+        const value = m[2].trim();
+        if (m[1].toLowerCase() === 'uid') uid = value || uid;
+        else recurrenceId = value || recurrenceId;
+    }
+    return {uid: uid || undefined, recurrence_id: recurrenceId};
 }
 
 export function extractAllAlarmKeysFromBody(body: string): { key: string; uid: string; recurrence_id: string }[] {
