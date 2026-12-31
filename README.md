@@ -98,7 +98,7 @@ You can keep normal text before and after the block. You can also add several ev
 | `start`           | Event start. Required.                            | `2026-02-04 10:00+02:00`  |
 | `end`             | Event end.                                        | `2026-02-04 11:30+02:00`  |
 | `title`           | Event name. Uses the note title when empty.       | `Team meeting`            |
-| `description`     | Extra text shown in the day list.                 | `Review the current work` |
+| `description`     | Extra text kept in the note and in ICS exports.   | `Review the current work` |
 | `location`        | Event location.                                   | `Conference Room B`       |
 | `color`           | Event color in `#RGB` or `#RRGGBB` form.          | `#3498db`                 |
 | `tz`              | IANA timezone for a time without an offset.       | `America/Toronto`         |
