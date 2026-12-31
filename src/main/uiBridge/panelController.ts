@@ -5,6 +5,7 @@ import {
     getEventsCacheVersion,
     invalidateAllEventsCache,
     isEventsCacheReady,
+    markEventsCacheStale,
 } from '../services/eventsCache';
 import {importIcsIntoNotes} from '../services/icsImportService';
 import {showToast} from '../utils/toast';
@@ -332,7 +333,7 @@ export async function registerCalendarPanelController(
     };
 
     const invalidateCalendarData = () => {
-        invalidateAllEventsCache();
+        markEventsCacheStale();
         clearRangeEventsCache();
     };
 
@@ -417,7 +418,8 @@ export async function registerCalendarPanelController(
                 }
 
                 case 'clearEventsCache': {
-                    invalidateCalendarData();
+                    invalidateAllEventsCache();
+                    clearRangeEventsCache();
                     await post({name: 'redrawMonth'});
                     await showToast('info', 'Events cache cleared', 3000);
                     return;

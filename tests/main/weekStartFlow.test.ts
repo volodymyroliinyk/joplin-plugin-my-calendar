@@ -15,7 +15,7 @@ jest.mock('../../src/main/views/calendarView', () => ({
 
 jest.mock('../../src/main/services/eventsCache', () => ({
     ensureAllEventsCache: jest.fn().mockResolvedValue([]),
-    invalidateAllEventsCache: jest.fn().mockResolvedValue(undefined),
+    markEventsCacheStale: jest.fn().mockResolvedValue(undefined),
     refreshNoteCache: jest.fn().mockResolvedValue(undefined),
 }));
 

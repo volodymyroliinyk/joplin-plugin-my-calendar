@@ -18,7 +18,7 @@ jest.mock('../../src/main/services/folderService', () => ({
 }));
 
 jest.mock('../../src/main/services/eventsCache', () => ({
-    invalidateAllEventsCache: jest.fn(),
+    markEventsCacheStale: jest.fn(),
 }));
 
 jest.mock('../../src/main/utils/toast', () => ({
@@ -40,7 +40,7 @@ import {
 } from '../../src/main/settings/settings';
 import {getAllFolders, resolveFolderIdByTitle} from '../../src/main/services/folderService';
 import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
-import {invalidateAllEventsCache} from '../../src/main/services/eventsCache';
+import {markEventsCacheStale} from '../../src/main/services/eventsCache';
 import {showToast} from '../../src/main/utils/toast';
 import {dbg, log, warn} from '../../src/main/utils/logger';
 
@@ -85,7 +85,7 @@ describe('scheduledIcsImportService', () => {
 
         expect(downloadIcs).not.toHaveBeenCalled();
         expect(importIcsIntoNotes).not.toHaveBeenCalled();
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
         expect(showToast).not.toHaveBeenCalled();
         expect(onAfterImport).not.toHaveBeenCalled();
 
@@ -103,7 +103,7 @@ describe('scheduledIcsImportService', () => {
             undefined,
             expect.objectContaining({snapshot: expect.anything()}),
         );
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(showToast).toHaveBeenCalledWith(
             'success',
             'Scheduled ICS import finished for Work: added=1, updated=2, skipped=3, errors=0, alarmsCreated=4, alarmsDeleted=5',
@@ -186,7 +186,7 @@ describe('scheduledIcsImportService', () => {
         await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
 
         expect(importIcsIntoNotes).toHaveBeenCalledTimes(1);
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(showToast).toHaveBeenCalledWith(
             'error',
             'Scheduled ICS import failed for Work: boom',
@@ -296,7 +296,7 @@ describe('scheduledIcsImportService', () => {
 
         (showToast as jest.Mock).mockClear();
         (importIcsIntoNotes as jest.Mock).mockClear();
-        (invalidateAllEventsCache as jest.Mock).mockClear();
+        (markEventsCacheStale as jest.Mock).mockClear();
 
         await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
 
@@ -320,7 +320,7 @@ describe('scheduledIcsImportService', () => {
             'Scheduled ICS import finished for Work: added=1, updated=2, skipped=3, errors=0, alarmsCreated=4, alarmsDeleted=5',
             5000,
         );
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(2);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(2);
     });
 
     test('refresh while note import is pending still invalidates cache after it resolves', async () => {
@@ -338,7 +338,7 @@ describe('scheduledIcsImportService', () => {
         await Promise.resolve();
         await Promise.resolve();
         const refreshPromise = controller.refresh();
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
 
         resolveImport({
             added: 1, updated: 0, skipped: 0, errors: 0,
@@ -347,7 +347,7 @@ describe('scheduledIcsImportService', () => {
         await runPromise;
         await refreshPromise;
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1}));
         controller.stop();
     });
@@ -384,7 +384,7 @@ describe('scheduledIcsImportService', () => {
         await refreshPromise;
 
         expect(importIcsIntoNotes).toHaveBeenCalledTimes(2);
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1, updated: 2}));
         controller.stop();
     });
@@ -412,7 +412,7 @@ describe('scheduledIcsImportService', () => {
         });
         await runPromise;
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1}));
     });
 
@@ -511,7 +511,7 @@ describe('scheduledIcsImportService', () => {
 
         const contexts = (importIcsIntoNotes as jest.Mock).mock.calls.map((call) => call[8]);
         expect(contexts[0].snapshot).toBe(contexts[1].snapshot);
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
         expect(onAfterImport).not.toHaveBeenCalled();
         controller.stop();
     });

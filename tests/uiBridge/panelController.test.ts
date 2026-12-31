@@ -18,6 +18,7 @@ jest.mock('../../src/main/services/eventsCache', () => ({
     getEventsCacheVersion: jest.fn(),
     invalidateAllEventsCache: jest.fn(),
     isEventsCacheReady: jest.fn(),
+    markEventsCacheStale: jest.fn(),
 }));
 
 jest.mock('../../src/main/services/icsImportService', () => ({
@@ -45,6 +46,7 @@ import {
     getEventsCacheVersion,
     invalidateAllEventsCache,
     isEventsCacheReady,
+    markEventsCacheStale,
 } from '../../src/main/services/eventsCache';
 import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
 import {createCalendarEventNote} from '../../src/main/services/eventNoteService';
@@ -321,7 +323,7 @@ describe('panelController', () => {
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'importError', error: 'Missing ICS content'});
         expect(showToast).toHaveBeenCalledWith('error', 'ICS import failed: Missing ICS content', 5000);
         expect(importIcsIntoNotes).not.toHaveBeenCalled();
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
     });
 
     test('openNote -> ignores when id is missing', async () => {
@@ -408,7 +410,7 @@ describe('panelController', () => {
         expect(showToast).toHaveBeenCalledWith('info', 'Saving...', 5000);
 
         // invalidate cache after successful import
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
 
         // importDone
         expect(postMessage).toHaveBeenCalledWith('panel-1', {
@@ -517,7 +519,7 @@ describe('panelController', () => {
         await handler({name: 'icsImport', ics: 'BEGIN:VCALENDAR...'});
         await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(ensureAllEventsCache).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenNthCalledWith(2, [{id: 'after-import'}], 10, 20);
@@ -625,7 +627,7 @@ describe('panelController', () => {
 
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'importError', error: 'boom'});
         expect(showToast).toHaveBeenCalledWith('error', 'ICS import failed: boom', 5000);
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
     });
 
     test('icsImport failure -> supports non-Error throws (string)', async () => {
@@ -653,7 +655,7 @@ describe('panelController', () => {
         await handler({name: 'calendarEventCreate', payload});
 
         expect(createCalendarEventNote).toHaveBeenCalledWith(joplin, payload);
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(execute).toHaveBeenCalledWith('openNote', 'note-1');
         expect(postMessage).toHaveBeenCalledWith('panel-1', {
             name: 'calendarEventCreateDone',
@@ -687,7 +689,7 @@ describe('panelController', () => {
         });
         await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(ensureAllEventsCache).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenNthCalledWith(2, [{id: 'after-create'}], 10, 20);
@@ -712,7 +714,7 @@ describe('panelController', () => {
             payload: {targetFolderId: 'folder1', title: 'Partial event', start: '2026-06-16 10:00'},
         });
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(execute).toHaveBeenCalledWith('openNote', 'note-partial');
         expect(postMessage).toHaveBeenCalledWith('panel-1', {
             name: 'calendarEventCreateDone',
@@ -752,7 +754,7 @@ describe('panelController', () => {
 
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'calendarEventCreateError', error: 'bad date'});
         expect(showToast).toHaveBeenCalledWith('error', 'Event creation failed: bad date', 5000);
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
     });
 
     test('calendarEventCreate returns structured validation metadata and echoes requestId', async () => {

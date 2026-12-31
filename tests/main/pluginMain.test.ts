@@ -13,7 +13,7 @@ jest.mock('../../src/main/views/calendarView', () => ({
 
 jest.mock('../../src/main/services/eventsCache', () => ({
     ensureAllEventsCache: jest.fn(),
-    invalidateAllEventsCache: jest.fn(),
+    markEventsCacheStale: jest.fn(),
     refreshNoteCache: jest.fn(),
 }));
 
@@ -43,7 +43,7 @@ jest.mock('../../src/main/services/scheduledIcsImportService', () => ({
 import {createCalendarPanel} from '../../src/main/views/calendarView';
 import {
     ensureAllEventsCache,
-    invalidateAllEventsCache,
+    markEventsCacheStale,
     refreshNoteCache,
 } from '../../src/main/services/eventsCache';
 import {registerCalendarPanelController} from '../../src/main/uiBridge/panelController';
@@ -270,14 +270,14 @@ describe('pluginMain.runPlugin', () => {
 
         await cb!({id: 'note-1'});
         expect(refreshNoteCache).toHaveBeenCalledWith(joplin, 'note-1');
-        // expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        // expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
 
         await cb!({}); // no id
         expect(refreshNoteCache).toHaveBeenCalledTimes(1); // still only once
-        // expect(invalidateAllEventsCache).toHaveBeenCalledTimes(2);
+        // expect(markEventsCacheStale).toHaveBeenCalledTimes(2);
     });
 
-    test('workspace.onSyncComplete invalidates events cache', async () => {
+    test('workspace.onSyncComplete marks events cache stale', async () => {
         (createCalendarPanel as jest.Mock).mockResolvedValue('panel-1');
         (ensureAllEventsCache as jest.Mock).mockResolvedValue([]);
 
@@ -288,7 +288,7 @@ describe('pluginMain.runPlugin', () => {
         expect(cb).toBeTruthy();
         await cb!();
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
     });
 
     test('settings.onChange without keys still pushes UI settings but does not refresh scheduled ICS import', async () => {

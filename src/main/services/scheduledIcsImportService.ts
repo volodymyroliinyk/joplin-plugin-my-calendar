@@ -8,7 +8,7 @@ import {
 } from '../settings/settings';
 import {getAllFolders, resolveFolderIdByTitle} from './folderService';
 import {createImportNotesSnapshot, importIcsIntoNotes} from './icsImportService';
-import {invalidateAllEventsCache} from './eventsCache';
+import {markEventsCacheStale} from './eventsCache';
 import {Joplin} from '../types/joplin.interface';
 import {dbg, err, log, warn} from '../utils/logger';
 import {showToast} from '../utils/toast';
@@ -310,7 +310,7 @@ export async function startScheduledIcsImport(
             err('scheduledIcsImport', 'Scheduled ICS import cycle failed:', error);
         } finally {
             if (notesChanged) {
-                invalidateAllEventsCache();
+                markEventsCacheStale();
                 try {
                     await options.onAfterImport?.(summary);
                 } catch (error) {

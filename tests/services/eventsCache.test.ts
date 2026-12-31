@@ -59,7 +59,7 @@ describe('eventsCache.ts', () => {
 
         expect(joplin.data.get).toHaveBeenCalledTimes(1);
         expect(joplin.data.get).toHaveBeenCalledWith(['notes'], {
-            fields: ['id', 'title', 'body', 'is_todo', 'todo_completed'],
+            fields: ['id', 'title', 'body', 'is_todo', 'todo_completed', 'updated_time', 'encryption_applied'],
             limit: 100,
             page: 1,
         });
@@ -138,12 +138,12 @@ describe('eventsCache.ts', () => {
 
         expect(get).toHaveBeenCalledTimes(2);
         expect(get).toHaveBeenNthCalledWith(1, ['notes'], {
-            fields: ['id', 'title', 'body', 'is_todo', 'todo_completed'],
+            fields: ['id', 'title', 'body', 'is_todo', 'todo_completed', 'updated_time', 'encryption_applied'],
             limit: 100,
             page: 1,
         });
         expect(get).toHaveBeenNthCalledWith(2, ['notes'], {
-            fields: ['id', 'title', 'body', 'is_todo', 'todo_completed'],
+            fields: ['id', 'title', 'body', 'is_todo', 'todo_completed', 'updated_time', 'encryption_applied'],
             limit: 100,
             page: 2,
         });
@@ -274,7 +274,7 @@ describe('eventsCache.ts', () => {
 
         // One full scan + one direct note fetch
         expect(get).toHaveBeenCalledTimes(2);
-        expect(get).toHaveBeenNthCalledWith(2, ['notes', 'note-1'], {fields: ['id', 'title', 'body', 'is_todo', 'todo_completed']});
+        expect(get).toHaveBeenNthCalledWith(2, ['notes', 'note-1'], {fields: ['id', 'title', 'body', 'is_todo', 'todo_completed', 'updated_time', 'encryption_applied']});
     });
 
     test('refreshNoteCache removes events when note is deleted or inaccessible', async () => {
@@ -623,5 +623,105 @@ describe('eventsCache.ts', () => {
 
         await mod.ensureAllEventsCache(joplin);
         expect(joplin.data.get).toHaveBeenCalledTimes(2);
+    });
+
+    describe('stale cache', () => {
+        type Note = { id: string; title: string; body: string; updated_time: number; encryption_applied?: number };
+
+        async function setup(notes: Note[]) {
+            const parseEventsFromBody = jest.fn().mockImplementation((id: string, title: string, body: string) =>
+                body.startsWith('event') ? [{id, title, startUtc: 1, startText: ''}] : []);
+            const mod = await loadModuleWithMockedParser({parseEventsFromBody});
+            const get = jest.fn().mockImplementation(async (path: string[]) => {
+                if (path.length === 1) return {items: notes.map((n) => ({...n})), has_more: false};
+                const note = notes.find((n) => n.id === path[1]);
+                if (!note) throw new Error('not found');
+                return {...note};
+            });
+            const joplin = mkJoplin(get);
+            const titles = async () => (await mod.ensureAllEventsCache(joplin)).map((e) => e.title).sort();
+            await titles();
+            get.mockClear();
+            return {mod, joplin, get, titles};
+        }
+
+        const note = (id: string, over: Partial<Note> = {}): Note =>
+            ({id, title: id, body: 'event', updated_time: 1, ...over});
+
+        test('reads only new and changed notes and forgets deleted ones', async () => {
+            const notes = [note('same'), note('changed'), note('deleted'), note('plain', {body: 'text'})];
+            const {mod, get, titles} = await setup(notes);
+            notes.splice(2, 1);
+            Object.assign(notes[1], {title: 'changed-2', updated_time: 2});
+            notes.push(note('new'));
+
+            mod.markEventsCacheStale();
+
+            expect(mod.isEventsCacheReady()).toBe(false);
+            expect(await titles()).toEqual(['changed-2', 'new', 'same']);
+            expect(mod.isEventsCacheReady()).toBe(true);
+            expect(get.mock.calls.map(([path]) => path.join('/'))).toEqual(['notes', 'notes/changed', 'notes/new']);
+            expect(get.mock.calls[0][1].fields).not.toContain('body');
+        });
+
+        test('rereads a note that was decrypted without a new updated_time', async () => {
+            const notes = [note('secret', {body: '', encryption_applied: 1})];
+            const {mod, titles} = await setup(notes);
+            Object.assign(notes[0], {body: 'event', encryption_applied: 0});
+
+            mod.markEventsCacheStale();
+
+            expect(await titles()).toEqual(['secret']);
+        });
+
+        test('falls back to a full rebuild when many notes changed', async () => {
+            const notes = Array.from({length: 201}, (_, i) => note(`n${i}`));
+            const {mod, get, titles} = await setup(notes);
+            notes.forEach((n) => {
+                n.updated_time = 2;
+            });
+
+            mod.markEventsCacheStale();
+
+            expect(await titles()).toHaveLength(201);
+            expect(get).toHaveBeenCalledTimes(2);
+        });
+
+        test('keeps known events when the check fails and retries on the next read', async () => {
+            const notes = [note('a')];
+            const {mod, get, titles} = await setup(notes);
+            notes.push(note('b'));
+            get.mockRejectedValueOnce(new Error('offline'));
+
+            mod.markEventsCacheStale();
+
+            expect(await titles()).toEqual(['a']);
+            expect(mod.isEventsCacheReady()).toBe(false);
+            expect(await titles()).toEqual(['a', 'b']);
+        });
+
+        test('is checked again when another change arrives during the check', async () => {
+            const notes = [note('a')];
+            const {mod, get, titles} = await setup(notes);
+            get.mockImplementationOnce(async () => {
+                const items = notes.map((n) => ({...n}));
+                notes.push(note('late'));
+                mod.markEventsCacheStale();
+                return {items, has_more: false};
+            });
+
+            mod.markEventsCacheStale();
+
+            expect(await titles()).toEqual(['a', 'late']);
+        });
+
+        test('editing a note without events keeps the cache version', async () => {
+            const {mod, joplin} = await setup([note('a'), note('plain', {body: 'text'})]);
+            const version = mod.getEventsCacheVersion();
+
+            await mod.refreshNoteCache(joplin, 'plain');
+
+            expect(mod.getEventsCacheVersion()).toBe(version);
+        });
     });
 });

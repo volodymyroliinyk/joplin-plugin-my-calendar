@@ -2,12 +2,13 @@
 
 import {parseEventsFromBody, EventInput} from '../parsers/eventParser';
 import {log, err} from '../utils/logger';
+import {runWithConcurrency} from '../utils/asyncUtils';
 
 type JoplinLike = {
     data: {
         get: (
             path: string[],
-            query?: { fields?: string[]; limit?: number; page?: number }
+            query?: { fields?: string[]; limit?: number; page?: number; order_by?: string; order_dir?: string }
         ) => Promise<NoteRow | NotesPage>;
     };
 };
@@ -18,6 +19,8 @@ type NoteRow = {
     body?: unknown;
     is_todo?: unknown;
     todo_completed?: unknown;
+    updated_time?: unknown;
+    encryption_applied?: unknown;
 };
 
 type NotesPage = {
@@ -25,24 +28,54 @@ type NotesPage = {
     has_more?: boolean;
 };
 
-const NOTE_FIELDS = ['id', 'title', 'body', 'is_todo', 'todo_completed'] as const;
+const STAMP_FIELDS = ['id', 'updated_time', 'encryption_applied'] as const;
+const NOTE_FIELDS = ['id', 'title', 'body', 'is_todo', 'todo_completed', 'updated_time', 'encryption_applied'] as const;
 const PAGE_LIMIT = 100;
 // Bounds retries when invalidations keep arriving faster than the notes can be read.
 const MAX_REBUILD_ATTEMPTS = 5;
+// Above this many changed notes, reading full pages is cheaper than one request per note.
+const MAX_INCREMENTAL_NOTES = 200;
+const NOTE_READ_CONCURRENCY = 6;
 
 const eventCacheByNote = new Map<string, EventInput[]>();
 let allEventsCache: EventInput[] | null = null;
 let cacheVersion = 0;
 let lastRebuildFailed = false;
+// The cached events are complete but some notes may have changed since they were read.
+let cacheStale = false;
+// Revision of every note read so far, including notes without events.
+const stampByNote = new Map<string, string>();
 let nextNoteRefreshId = 0;
 const latestNoteRefreshById = new Map<string, number>();
 
 // Guard against concurrent rebuilds
 let rebuildPromise: Promise<void> | null = null;
 
+function noteStamp(n: NoteRow): string | undefined {
+    if (n?.updated_time === undefined || n.updated_time === null) return undefined;
+    // Decrypting a synced note changes its text but not its updated_time.
+    return `${n.updated_time}:${Number(n.encryption_applied || 0)}`;
+}
+
+function rememberStamp(n: NoteRow): void {
+    const noteId = String(n?.id || '');
+    const stamp = noteStamp(n);
+    if (noteId && stamp !== undefined) stampByNote.set(noteId, stamp);
+    else stampByNote.delete(noteId);
+}
+
+/** Makes the next read check which notes changed, without dropping the events already parsed. */
+export function markEventsCacheStale(): void {
+    cacheVersion++;
+    cacheStale = true;
+}
+
+/** Drops everything, so the next read parses all notes again. */
 export function invalidateAllEventsCache(): void {
     cacheVersion++;
     lastRebuildFailed = false;
+    cacheStale = false;
+    stampByNote.clear();
     allEventsCache = null;
     eventCacheByNote.clear();
     latestNoteRefreshById.clear();
@@ -86,6 +119,9 @@ export async function refreshNoteCache(joplin: JoplinLike, noteId: string): Prom
         if (!allEventsCache || !isCurrentRefresh()) return;
 
         const extracted = extractEventsFromNote(res);
+        rememberStamp(res);
+        // Most edited notes have no events; keep the expanded month caches valid for them.
+        if (!extracted && !eventCacheByNote.has(noteId)) return;
 
         // Update per-note cache
         if (extracted) {
@@ -104,6 +140,7 @@ export async function refreshNoteCache(joplin: JoplinLike, noteId: string): Prom
         if (!isCurrentRefresh()) return;
         // Note could be deleted or not accessible; remove its cache entries.
         eventCacheByNote.delete(noteId);
+        stampByNote.delete(noteId);
         if (allEventsCache) {
             allEventsCache = allEventsCache.filter(e => e.id !== noteId);
         }
@@ -113,16 +150,12 @@ export async function refreshNoteCache(joplin: JoplinLike, noteId: string): Prom
     }
 }
 
-async function fetchAllNotes(joplin: JoplinLike): Promise<NoteRow[]> {
+async function fetchNotePages(joplin: JoplinLike, query: { fields: string[]; order_by?: string; order_dir?: string }): Promise<NoteRow[]> {
     const items: NoteRow[] = [];
     let page = 1;
 
     while (true) {
-        const res = await joplin.data.get(['notes'], {
-            fields: [...NOTE_FIELDS],
-            limit: PAGE_LIMIT,
-            page,
-        }) as NotesPage;
+        const res = await joplin.data.get(['notes'], {...query, limit: PAGE_LIMIT, page}) as NotesPage;
 
         for (const n of res.items || []) items.push(n);
         if (!res.has_more) break;
@@ -157,6 +190,45 @@ function extractEventsFromNote(n: NoteRow): { noteId: string; events: EventInput
     return {noteId, events: withNoteId};
 }
 
+/**
+ * Brings a stale cache up to date by reading only new and changed notes.
+ * Returns false when a full rebuild is needed instead.
+ */
+async function applyNoteChanges(joplin: JoplinLike, startVersion: number): Promise<boolean> {
+    // A stable order keeps notes from shifting between pages while they are being edited.
+    const current = await fetchNotePages(joplin, {fields: [...STAMP_FIELDS], order_by: 'id', order_dir: 'ASC'});
+    const currentIds = new Set(current.map((n) => String(n.id || '')));
+    const changedIds = current
+        .filter((n) => noteStamp(n) === undefined || noteStamp(n) !== stampByNote.get(String(n.id || '')))
+        .map((n) => String(n.id || ''));
+    if (changedIds.length > MAX_INCREMENTAL_NOTES) return false;
+
+    const changedNotes: NoteRow[] = [];
+    await runWithConcurrency(changedIds, NOTE_READ_CONCURRENCY, async (noteId) => {
+        changedNotes.push(await joplin.data.get(['notes', noteId], {fields: [...NOTE_FIELDS]}) as NoteRow);
+    });
+    if (cacheVersion !== startVersion) {
+        log('eventsCache', 'Skipping stale events cache update');
+        return true;
+    }
+
+    for (const noteId of [...stampByNote.keys(), ...eventCacheByNote.keys()]) {
+        if (currentIds.has(noteId)) continue;
+        stampByNote.delete(noteId);
+        eventCacheByNote.delete(noteId);
+    }
+    for (const note of changedNotes) {
+        const extracted = extractEventsFromNote(note);
+        if (extracted) eventCacheByNote.set(extracted.noteId, extracted.events);
+        else eventCacheByNote.delete(String(note?.id || ''));
+        rememberStamp(note);
+    }
+    allEventsCache = [...eventCacheByNote.values()].flat();
+    cacheStale = false;
+    log('eventsCache', 'Events cache updated. Changed notes:', changedNotes.length);
+    return true;
+}
+
 export async function rebuildAllEventsCache(joplin: JoplinLike): Promise<void> {
     // If a rebuild is already running, just await it
     if (rebuildPromise) {
@@ -168,9 +240,11 @@ export async function rebuildAllEventsCache(joplin: JoplinLike): Promise<void> {
 
     rebuildPromise = (async () => {
         try {
+            if (allEventsCache && cacheStale && !lastRebuildFailed && await applyNoteChanges(joplin, rebuildVersion)) return;
+
             log('eventsCache', 'Rebuilding all events cache...');
 
-            const notes = await fetchAllNotes(joplin);
+            const notes = await fetchNotePages(joplin, {fields: [...NOTE_FIELDS]});
 
             if (cacheVersion !== rebuildVersion) {
                 log('eventsCache', 'Skipping stale events cache rebuild result');
@@ -197,7 +271,10 @@ export async function rebuildAllEventsCache(joplin: JoplinLike): Promise<void> {
             for (const [noteId, events] of nextByNote) {
                 eventCacheByNote.set(noteId, events);
             }
+            stampByNote.clear();
+            for (const n of notes) rememberStamp(n);
             allEventsCache = all;
+            cacheStale = false;
             lastRebuildFailed = false;
             log('eventsCache', 'Rebuild complete. Events found:', allEventsCache.length);
         } catch (error) {
@@ -218,7 +295,7 @@ export async function rebuildAllEventsCache(joplin: JoplinLike): Promise<void> {
 
 /** False when the last read failed or was superseded, so derived results must not be cached. */
 export function isEventsCacheReady(): boolean {
-    return allEventsCache !== null && !lastRebuildFailed;
+    return allEventsCache !== null && !lastRebuildFailed && !cacheStale;
 }
 
 export async function ensureAllEventsCache(joplin: JoplinLike): Promise<EventInput[]> {
