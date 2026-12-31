@@ -247,6 +247,17 @@ describe('noteBuilder', () => {
             expect(body.trimEnd().endsWith('```')).toBe(true);
         });
 
+        test('event title cannot inject links, images, or HTML into the reminder note', () => {
+            const id = '0123456789abcdef0123456789abcdef';
+            const body = buildAlarmBody(
+                'x](https://evil.example) ![](https://evil.example/p.png) <img src=x>', '', id, '', 'u', '', '', '',
+            );
+
+            expect(body.trimStart().split('\n')[0]).toBe(
+                `[x\\](https://evil.example) !\\[\\](https://evil.example/p.png) \\<img src=x\\>](:/${id})`,
+            );
+        });
+
         test('falls back to sanitizing invalid note id', () => {
             const body = buildAlarmBody(
                 'Event',

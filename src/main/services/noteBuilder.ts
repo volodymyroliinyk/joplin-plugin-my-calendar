@@ -36,6 +36,11 @@ export function sanitizeForMarkdownBlock(input: unknown, singleLine = true): str
     return s;
 }
 
+/** Escapes the characters that could close a Markdown link text or start an image or HTML tag. */
+function escapeMarkdownLinkText(text: string): string {
+    return text.replace(/[\\[\]<>]/g, '\\$&');
+}
+
 export function isValidHexColor(c?: string): boolean {
     return normalizeHexColor(c, {allowShort: true}) !== '';
 }
@@ -196,7 +201,7 @@ export function buildAlarmBody(
     alarm_at: string,
     triggerDesc: string
 ): string {
-    const safeEventTitle = sanitizeForMarkdownBlock(eventTitle);
+    const safeEventTitle = escapeMarkdownLinkText(sanitizeForMarkdownBlock(eventTitle));
     // const safeEventTimeStr = sanitizeForMarkdownBlock(eventTimeStr);
     const safeNoteId = isValidJoplinNoteId(eventNoteId) ? eventNoteId : sanitizeForMarkdownBlock(eventNoteId);
     const safeAlarmAt = sanitizeForMarkdownBlock(alarm_at);
