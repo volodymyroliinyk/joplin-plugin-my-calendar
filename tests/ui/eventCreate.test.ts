@@ -281,6 +281,9 @@ describe('src/ui/eventCreate.js', () => {
         const repeat = qs('#mc-event-repeat') as HTMLSelectElement;
         repeat.value = 'weekly';
         repeat.dispatchEvent(new Event('change'));
+        document.querySelectorAll<HTMLInputElement>('.mc-event-weekdays input').forEach((input) => {
+            input.checked = false;
+        });
         (qs('#mc-event-create-form') as HTMLFormElement).dispatchEvent(new Event('submit', {cancelable: true}));
 
         expect(postMessage.mock.calls.filter((call) => call[0]?.name === 'calendarEventCreate')).toHaveLength(0);
@@ -536,6 +539,47 @@ describe('src/ui/eventCreate.js', () => {
             change('start-date', '');
             change('start-date', '2026-06-22');
             expect(values()).toEqual(['2026-06-22', '22:00', '2026-06-23', '00:30']);
+        });
+
+        describe('repeat fields', () => {
+            const setRepeat = (value: string) => change('repeat', value);
+            const checkedDays = () => Array.from(document.querySelectorAll<HTMLInputElement>('.mc-event-weekdays input'))
+                .filter((input) => input.checked).map((input) => input.value);
+            const monthDay = () => qs('#mc-event-month-day') as HTMLInputElement;
+            const shown = () => ({
+                weekdays: !(qs('.mc-event-weekdays') as HTMLElement).hidden,
+                monthDay: !(monthDay().closest('label') as HTMLElement).hidden,
+            });
+
+            test.each([
+                ['daily', {weekdays: false, monthDay: false}],
+                ['weekly', {weekdays: true, monthDay: false}],
+                ['monthly', {weekdays: false, monthDay: true}],
+                ['yearly', {weekdays: false, monthDay: false}],
+            ])('%s shows only its own fields', (repeat, expected) => {
+                openAt('2026-06-16T12:00:00');
+                setRepeat(repeat);
+                expect(shown()).toEqual(expected);
+            });
+
+            test('the repeat days follow the start date until the user changes them', () => {
+                openAt('2026-06-16T12:00:00');
+                expect([checkedDays(), monthDay().value]).toEqual([['TU'], '16']);
+
+                change('start-date', '2026-06-21');
+                expect([checkedDays(), monthDay().value]).toEqual([['SU'], '21']);
+
+                const friday = qs('#mc-event-weekday-fr') as HTMLInputElement;
+                friday.checked = true;
+                friday.dispatchEvent(new Event('change', {bubbles: true}));
+                monthDay().value = '5';
+                monthDay().dispatchEvent(new Event('input', {bubbles: true}));
+                change('start-date', '2026-06-22');
+                expect([checkedDays(), monthDay().value]).toEqual([['FR', 'SU'], '5']);
+
+                qs('#mc-event-create-form').dispatchEvent(new Event('reset', {cancelable: true}));
+                expect([checkedDays(), monthDay().value]).toEqual([['TU'], '16']);
+            });
         });
     });
 });

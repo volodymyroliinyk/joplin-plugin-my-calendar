@@ -812,6 +812,7 @@
             lastStart = readDateTime(startDateInput, startTimeSelect);
             writeDateTime(endDateInput, endTimeSelect, lastStart + 60 * 60 * 1000);
             datesChangedByUser = false;
+            suggestRepeatDays();
         }
 
         /** Keeps the duration when the start is moved. */
@@ -822,6 +823,7 @@
             if (Number.isNaN(start)) return;
             if (!Number.isNaN(end)) writeDateTime(endDateInput, endTimeSelect, end + start - lastStart);
             lastStart = start;
+            suggestRepeatDays();
         }
 
         function refreshTimeFormat() {
@@ -830,10 +832,29 @@
             updateDateInputModes();
         }
 
+        let weekdaysChangedByUser = false;
+        let monthDayChangedByUser = false;
+
+        /** Repeats on the day of the start date until the user chooses other days. */
+        function suggestRepeatDays() {
+            const start = readDateTime(startDateInput, startTimeSelect);
+            if (Number.isNaN(start)) return;
+            const date = new Date(start);
+            const weekdayIndex = (date.getUTCDay() + 6) % 7; // Monday first, like weekdayInputs
+            if (!weekdaysChangedByUser) {
+                weekdayInputs.forEach((input, index) => {
+                    input.checked = index === weekdayIndex;
+                });
+            }
+            if (!monthDayChangedByUser) byMonthDayInput.value = String(date.getUTCDate());
+        }
+
         function updateRecurrenceVisibility() {
             const isVisible = repeatSelect.value !== 'none';
             recurrenceDetails.hidden = !isVisible;
             repeatSelect.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+            monthDayField.hidden = repeatSelect.value !== 'monthly';
+            weekdaysRow.hidden = repeatSelect.value !== 'weekly';
             for (const control of recurrenceDetails.querySelectorAll('input, textarea, select')) {
                 control.disabled = !isVisible;
             }
@@ -943,6 +964,8 @@
 
         function resetEventForm({focusTitle = true, clearStatus = true} = {}) {
             titleInput.value = '';
+            weekdaysChangedByUser = false;
+            monthDayChangedByUser = false;
             suggestDates();
             allDayInput.checked = false;
             colorInput.value = getDefaultEventColor();
@@ -952,11 +975,7 @@
             repeatSelect.value = 'none';
             repeatIntervalInput.value = '1';
             repeatUntilInput.value = '';
-            byMonthDayInput.value = '';
             exdatesInput.value = '';
-            weekdayInputs.forEach((input) => {
-                input.checked = false;
-            });
             Array.from(tagSelect.options).forEach((option) => {
                 option.selected = false;
             });
@@ -984,6 +1003,14 @@
 
         allDayInput.addEventListener('change', updateDateInputModes);
         for (const control of [startDateInput, startTimeSelect]) control.addEventListener('change', moveEndWithStart);
+        for (const input of weekdayInputs) {
+            input.addEventListener('change', () => {
+                weekdaysChangedByUser = true;
+            });
+        }
+        byMonthDayInput.addEventListener('input', () => {
+            monthDayChangedByUser = true;
+        });
         for (const control of [endDateInput, endTimeSelect]) {
             control.addEventListener('change', () => {
                 datesChangedByUser = true;
@@ -1046,6 +1073,7 @@
             reloadBtn,
         ]);
 
+        const monthDayField = createField('Day of month', byMonthDayInput);
         const weekdaysRow = el('div', {class: 'mc-event-weekdays'}, weekdayInputs.map((input) => (
             el('label', {class: 'mc-event-weekday'}, [input, el('span', {}, [input.value])])
         )));
@@ -1059,8 +1087,8 @@
         recurrenceDetails.appendChild(el('div', {class: 'mc-event-grid-2'}, [
             createField('Every', repeatIntervalInput),
             createField('Until', repeatUntilInput),
-            createField('Day of month', byMonthDayInput),
-            createField('Exclude dates', exdatesInput),
+            monthDayField,
+            createField('Exclude dates', exdatesInput, 'mc-event-field-full'),
         ]));
         recurrenceDetails.appendChild(el('p', {
             id: 'mc-event-exclude-dates-help',
@@ -1176,6 +1204,7 @@
         });
 
         updateThemeClass();
+        suggestRepeatDays();
         postToPlugin({name: MSG.UI_READY});
         requestFolders();
         requestTags();

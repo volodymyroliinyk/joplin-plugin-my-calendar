@@ -1338,7 +1338,9 @@ select::-webkit-scrollbar-thumb:hover,
     margin-top: 8px;
 }
 
-.mc-event-recurrence-details[hidden] {
+.mc-event-recurrence-details[hidden],
+.mc-event-field[hidden],
+.mc-event-weekdays[hidden] {
     display: none;
 }
 
