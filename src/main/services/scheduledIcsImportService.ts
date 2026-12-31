@@ -37,6 +37,8 @@ type StartOptions = {
 };
 
 const REQUEST_TIMEOUT_MS = 30_000;
+// Overall limit per request: the idle timeout alone never fires for a server that keeps trickling bytes.
+const REQUEST_DEADLINE_MS = 120_000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 
@@ -126,6 +128,22 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
     const client = https;
 
     return new Promise<string>((resolve, reject) => {
+        const abortWithTimeout = () => {
+            const error = new Error('ICS request timed out');
+            fail(error);
+            req.destroy(error);
+        };
+        const deadline = setTimeout(abortWithTimeout, REQUEST_DEADLINE_MS);
+        // Every path must settle: a pending promise would block all later import cycles.
+        const succeed = (value: string | Promise<string>) => {
+            clearTimeout(deadline);
+            resolve(value);
+        };
+        const fail = (error: unknown) => {
+            clearTimeout(deadline);
+            reject(error);
+        };
+
         const req = client.get(parsed, {
             headers: {
                 Accept: 'text/calendar,text/plain;q=0.9,*/*;q=0.1',
@@ -135,21 +153,30 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
             const status = res.statusCode ?? 0;
             const location = res.headers.location;
 
+            res.on('error', fail);
+            res.on('aborted', () => fail(new Error('ICS download was interrupted')));
+
             if (status >= 300 && status < 400 && location) {
                 res.resume();
                 if (redirectsLeft <= 0) {
-                    reject(new Error('Too many redirects while downloading ICS'));
+                    fail(new Error('Too many redirects while downloading ICS'));
                     return;
                 }
 
-                const nextUrl = new URL(location, parsed).toString();
-                void downloadIcsFromUrl(nextUrl, redirectsLeft - 1).then(resolve, reject);
+                let nextUrl: string;
+                try {
+                    nextUrl = new URL(location, parsed).toString();
+                } catch {
+                    fail(new Error('Invalid redirect while downloading ICS'));
+                    return;
+                }
+                succeed(downloadIcsFromUrl(nextUrl, redirectsLeft - 1));
                 return;
             }
 
             if (status < 200 || status >= 300) {
                 res.resume();
-                reject(new Error(`HTTP ${status} while downloading ICS`));
+                fail(new Error(`HTTP ${status} while downloading ICS`));
                 return;
             }
 
@@ -160,7 +187,9 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
                 const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
                 total += buf.length;
                 if (total > MAX_RESPONSE_BYTES) {
-                    req.destroy(new Error('ICS response is too large'));
+                    const error = new Error('ICS response is too large');
+                    fail(error);
+                    req.destroy(error);
                     return;
                 }
                 chunks.push(buf);
@@ -169,18 +198,16 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
             res.on('end', () => {
                 const text = Buffer.concat(chunks).toString('utf8').trim();
                 if (!text) {
-                    reject(new Error('ICS response is empty'));
+                    fail(new Error('ICS response is empty'));
                     return;
                 }
-                resolve(text);
+                succeed(text);
             });
         });
 
-        req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-            req.destroy(new Error('ICS request timed out'));
-        });
+        req.setTimeout(REQUEST_TIMEOUT_MS, abortWithTimeout);
 
-        req.on('error', reject);
+        req.on('error', fail);
     });
 }
 
