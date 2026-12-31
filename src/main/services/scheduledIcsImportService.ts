@@ -215,6 +215,8 @@ export async function startScheduledIcsImport(
     let disposed = false;
     let running = false;
     let configVersion = 0;
+    // Kept between cycles so that a feed that fails to download once does not lose its events.
+    const ownerByUid = new Map<string, string>();
     let runningCompletion: Promise<void> | null = null;
     let resolveRunningCompletion: (() => void) | null = null;
 
@@ -280,7 +282,7 @@ export async function startScheduledIcsImport(
                         defaultEventColor || undefined,
                         importAlarmRangeDays,
                         undefined,
-                        {snapshot},
+                        {snapshot, ownership: {feedId: `${url}\n${entry.notebookTitle}`, ownerByUid}},
                     );
                     if (hasNoteChanges(result)) notesChanged = true;
                     mergeSummary(summary, result);
@@ -329,6 +331,7 @@ export async function startScheduledIcsImport(
         if (activeCycle) await activeCycle;
         if (disposed) return;
         configVersion += 1;
+        ownerByUid.clear();
         const version = configVersion;
 
         const entries = await getScheduledIcsImportEntries(joplin);

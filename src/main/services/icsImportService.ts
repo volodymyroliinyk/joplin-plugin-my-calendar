@@ -104,8 +104,18 @@ export type ImportNotesSnapshot = {
     revision: number;
 };
 
+/**
+ * Assigns each UID to one feed. The same meeting often appears in several calendars; without an
+ * owner, every feed would rewrite the note and move it to its own notebook in every cycle.
+ */
+export type FeedOwnership = {
+    feedId: string;
+    ownerByUid: Map<string, string>;
+};
+
 export type ImportContext = {
     snapshot?: ImportNotesSnapshot;
+    ownership?: FeedOwnership;
 };
 
 type PendingCreate = {
@@ -442,6 +452,22 @@ function trackNoteWrites(joplin: Joplin, rows: ExistingNoteRow[]): Joplin {
     } as unknown as Joplin;
 }
 
+function isOwnedByAnotherFeed(ownership: FeedOwnership | undefined, uid: string): boolean {
+    const owner = ownership?.ownerByUid.get(uid);
+    return owner !== undefined && owner !== ownership?.feedId;
+}
+
+/** Claims free UIDs of this feed and releases the ones it no longer contains. */
+function updateFeedOwnership({feedId, ownerByUid}: FeedOwnership, events: IcsEvent[]): void {
+    const uids = new Set(events.map((ev) => (ev.uid || '').trim()).filter(Boolean));
+    for (const [uid, owner] of ownerByUid) {
+        if (owner === feedId && !uids.has(uid)) ownerByUid.delete(uid);
+    }
+    for (const uid of uids) {
+        if (!ownerByUid.has(uid)) ownerByUid.set(uid, feedId);
+    }
+}
+
 let importQueue: Promise<unknown> = Promise.resolve();
 
 /**
@@ -491,7 +517,7 @@ async function runIcsImport(
     } = prepareImportedEvents(eventsRaw);
     await say(`Parsed ${events.length} VEVENT(s)`);
 
-    const {snapshot} = context;
+    const {snapshot, ownership} = context;
     const allNotes = snapshot?.rows && snapshot.revision === importRevision
         ? snapshot.rows
         : await loadExistingNotes(joplinApi);
@@ -533,7 +559,14 @@ async function runIcsImport(
     const importedEventNotes: ImportedEventNotes = {};
     const pendingCreates: PendingCreate[] = [];
 
+    if (ownership) updateFeedOwnership(ownership, events);
+
     for (const cancellation of cancelledExceptions) {
+        if (isOwnedByAnotherFeed(ownership, cancellation.uid)) {
+            skipped++;
+            continue;
+        }
+
         if (masterUidsInImport.has(cancellation.uid)) {
             continue;
         }
@@ -568,6 +601,11 @@ async function runIcsImport(
     for (const ev of events) {
         const uid = (ev.uid || '').trim();
         if (!uid) {
+            skipped++;
+            continue;
+        }
+
+        if (isOwnedByAnotherFeed(ownership, uid)) {
             skipped++;
             continue;
         }
