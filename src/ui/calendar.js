@@ -376,6 +376,15 @@
             let current = startOfMonthLocal(new Date());
             let selectedDayUtc = localMidnightTs(new Date());
 
+            function selectDay(dayTs) {
+                selectedDayUtc = dayTs;
+                const d = new Date(dayTs);
+                // eventCreate.js uses this day for new events.
+                document.dispatchEvent(new CustomEvent('mycalendar:daySelected', {
+                    detail: {year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate()},
+                }));
+            }
+
             let isPickerOpen = false;
             let pickerYear = null;
 
@@ -1032,7 +1041,7 @@
                 const btnToday = button('Today', 'Today', () => {
                     isPickerOpen = false;
                     current = startOfMonthLocal(new Date());
-                    selectedDayUtc = localMidnightTs(new Date());
+                    selectDay(localMidnightTs(new Date()));
                     drawMonth();
                 });
                 const btnNext = button('›', 'Next month', () => {
@@ -1220,7 +1229,7 @@
                     cell.appendChild(n);
 
                     cell.addEventListener('click', () => {
-                        selectedDayUtc = cellTs;
+                        selectDay(cellTs);
                         // The grid range is already loaded, so the day list needs no backend request.
                         renderDayEvents(selectedDayUtc);
                         paintSelection();

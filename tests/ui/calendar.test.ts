@@ -308,6 +308,22 @@ describe('src/ui/calendar.js', () => {
         expect(document.querySelector('#mc-events-list .mc-time')?.textContent).toBe('17:00–18:00');
     });
 
+    test('clicking a day and Today announce the selected day to the event form', () => {
+        installWebviewApi();
+        loadCalendarJsFresh();
+        const selected: unknown[] = [];
+        const listener = (event: Event) => selected.push((event as CustomEvent).detail);
+        document.addEventListener('mycalendar:daySelected', listener);
+        const cell = findGridCells()[20];
+        const toDetail = (d: Date) => ({year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate()});
+
+        cell.click();
+        (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Today') as HTMLElement).click();
+        document.removeEventListener('mycalendar:daySelected', listener);
+
+        expect(selected).toEqual([toDetail(new Date(Number(cell.dataset.utc))), toDetail(new Date())]);
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();

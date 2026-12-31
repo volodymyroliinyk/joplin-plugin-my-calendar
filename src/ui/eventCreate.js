@@ -264,16 +264,22 @@
         return uiSettings.timeFormat === '12h' ? '12h' : '24h';
     }
 
+    function formatDateParts(year, month, day) {
+        return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+
+    function getTodayDate() {
+        const d = new Date();
+        return formatDateParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    }
+
     function getLocalParts(offsetMinutes) {
         const d = new Date();
         // The time lists have 15-minute steps; any other value would fall back to 09:00.
         d.setMinutes(Math.ceil(d.getMinutes() / TIME_STEP_MINUTES) * TIME_STEP_MINUTES + (offsetMinutes || 0), 0, 0);
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
         const h = String(d.getHours()).padStart(2, '0');
         const min = String(d.getMinutes()).padStart(2, '0');
-        return {date: `${y}-${m}-${day}`, time: `${h}:${min}`};
+        return {date: formatDateParts(d.getFullYear(), d.getMonth() + 1, d.getDate()), time: `${h}:${min}`};
     }
 
     function formatTimeLabel(value) {
@@ -778,6 +784,42 @@
             endTimeSelect.disabled = allDay;
         }
 
+        // Form values are compared as if they were UTC, so daylight saving time does not change the duration.
+        function readDateTime(dateInput, timeSelect) {
+            return Date.parse(`${dateInput.value}T${timeSelect.value}:00Z`);
+        }
+
+        function writeDateTime(dateInput, timeSelect, timestamp) {
+            const iso = new Date(timestamp).toISOString();
+            dateInput.value = iso.slice(0, 10);
+            timeSelect.value = iso.slice(11, 16);
+        }
+
+        let selectedDate = '';
+        let datesChangedByUser = false;
+        let lastStart = readDateTime(startDateInput, startTimeSelect);
+
+        /** Suggests one hour at the next quarter, on the day selected in the calendar. */
+        function suggestDates() {
+            const next = getLocalParts(0);
+            const isOtherDay = selectedDate && selectedDate !== getTodayDate();
+            startDateInput.value = isOtherDay ? selectedDate : next.date;
+            startTimeSelect.value = next.time;
+            lastStart = readDateTime(startDateInput, startTimeSelect);
+            writeDateTime(endDateInput, endTimeSelect, lastStart + 60 * 60 * 1000);
+            datesChangedByUser = false;
+        }
+
+        /** Keeps the duration when the start is moved. */
+        function moveEndWithStart() {
+            datesChangedByUser = true;
+            const start = readDateTime(startDateInput, startTimeSelect);
+            const end = readDateTime(endDateInput, endTimeSelect);
+            if (Number.isNaN(start)) return;
+            if (!Number.isNaN(end)) writeDateTime(endDateInput, endTimeSelect, end + start - lastStart);
+            lastStart = start;
+        }
+
         function refreshTimeFormat() {
             fillTimeSelect(startTimeSelect, startTimeSelect.value);
             fillTimeSelect(endTimeSelect, endTimeSelect.value);
@@ -897,12 +939,7 @@
 
         function resetEventForm({focusTitle = true, clearStatus = true} = {}) {
             titleInput.value = '';
-            const nextStartParts = getLocalParts(0);
-            const nextEndParts = getLocalParts(60);
-            startDateInput.value = nextStartParts.date;
-            endDateInput.value = nextEndParts.date;
-            fillTimeSelect(startTimeSelect, nextStartParts.time);
-            fillTimeSelect(endTimeSelect, nextEndParts.time);
+            suggestDates();
             allDayInput.checked = false;
             colorInput.value = getDefaultEventColor();
             colorChosenByUser = false;
@@ -942,6 +979,18 @@
         }
 
         allDayInput.addEventListener('change', updateDateInputModes);
+        for (const control of [startDateInput, startTimeSelect]) control.addEventListener('change', moveEndWithStart);
+        for (const control of [endDateInput, endTimeSelect]) {
+            control.addEventListener('change', () => {
+                datesChangedByUser = true;
+            });
+        }
+        document.addEventListener('mycalendar:daySelected', (event) => {
+            const {year, month, day} = event.detail;
+            selectedDate = formatDateParts(year, month, day);
+            // Looking around the calendar must not undo a date the user has set in the form.
+            if (!datesChangedByUser) suggestDates();
+        });
         repeatSelect.addEventListener('change', updateRecurrenceVisibility);
         tagSelect.addEventListener('change', updateTagSummary);
         tagPickerButton.addEventListener('click', () => setTagPickerOpen(tagDropdown.hidden));

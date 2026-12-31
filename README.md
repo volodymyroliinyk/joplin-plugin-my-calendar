@@ -64,7 +64,7 @@ On desktop, use **Toggle My Calendar** from the View or Tools menu to show or hi
 1. Open the **My Calendar** panel.
 2. Find **Add event note**.
 3. Choose a notebook.
-4. Enter the event details.
+4. Enter the event details. The form starts with the day selected in the calendar.
 5. Select **Create**.
 
 The plugin creates a Joplin note, adds the selected tags, opens the note, and refreshes the calendar.

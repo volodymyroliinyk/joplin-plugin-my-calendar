@@ -488,5 +488,52 @@ describe('src/ui/eventCreate.js', () => {
             openAt(now);
             expect(values()).toEqual(expected);
         });
+
+        const selectDay = (year: number, month: number, day: number) => document.dispatchEvent(
+            new CustomEvent('mycalendar:daySelected', {detail: {year, month, day}}),
+        );
+        const change = (id: string, value: string) => {
+            (qs(`#mc-event-${id}`) as HTMLInputElement).value = value;
+            qs(`#mc-event-${id}`).dispatchEvent(new Event('change', {bubbles: true}));
+        };
+
+        test('the day selected in the calendar is used, also after a reset', () => {
+            openAt('2026-06-16T23:50:00Z');
+
+            selectDay(2026, 7, 5);
+            expect(values()).toEqual(['2026-07-05', '00:00', '2026-07-05', '01:00']);
+
+            change('start-date', '2026-08-01');
+            qs('#mc-event-create-form').dispatchEvent(new Event('reset', {cancelable: true}));
+            expect(values()).toEqual(['2026-07-05', '00:00', '2026-07-05', '01:00']);
+
+            // Today is over in ten minutes, so the next quarter is already tomorrow.
+            selectDay(2026, 6, 16);
+            expect(values()).toEqual(['2026-06-17', '00:00', '2026-06-17', '01:00']);
+        });
+
+        test.each([['start-date', '2026-06-20'], ['end-time', '18:00']])('a %s set by the user is not replaced', (id, value) => {
+            openAt('2026-06-16T12:00:00Z');
+            change(id, value);
+            const before = values();
+
+            selectDay(2026, 7, 5);
+
+            expect(values()).toEqual(before);
+        });
+
+        test('the end moves with the start and keeps the duration', () => {
+            openAt('2026-06-16T12:00:00Z');
+            change('end-time', '14:30');
+
+            change('start-date', '2026-06-20');
+            expect(values()).toEqual(['2026-06-20', '12:00', '2026-06-20', '14:30']);
+            change('start-time', '22:00');
+            expect(values()).toEqual(['2026-06-20', '22:00', '2026-06-21', '00:30']);
+
+            change('start-date', '');
+            change('start-date', '2026-06-22');
+            expect(values()).toEqual(['2026-06-22', '22:00', '2026-06-23', '00:30']);
+        });
     });
 });
