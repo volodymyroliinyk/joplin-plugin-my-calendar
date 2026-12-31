@@ -113,6 +113,21 @@ describe('src/ui/calendar.js', () => {
         expect(postMessage).toHaveBeenCalledWith({name: 'uiReady'});
     });
 
+    test('init: registers one message handler, so one redraw causes one range request', () => {
+        delete (window as any).__mcBackendReady;
+        delete (window as any).__mcUiReadySent;
+        delete (window as any).__mcOnMessageRegistered;
+        const {postMessage, getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+
+        expect((window as any).__mcMsgHandlers).toHaveLength(1);
+        expect(postMessage.mock.calls.filter((c) => c[0]?.name === 'uiReady')).toHaveLength(1);
+
+        postMessage.mockClear();
+        sendPluginMessage(getOnMessageCb, {name: 'redrawMonth'});
+        expect(postMessage.mock.calls.filter((c) => c[0]?.name === 'requestRangeEvents')).toHaveLength(1);
+    });
+
     test('init: draws grid skeleton with 42 day cells', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();

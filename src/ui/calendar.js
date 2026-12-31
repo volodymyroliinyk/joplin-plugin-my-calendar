@@ -627,6 +627,8 @@
 
             if (window.webviewApi?.onMessage) {
                 mcRegisterOnMessage(onPluginMessage);
+                // ensureBackendReady() must not register the same handler a second time.
+                window.__mcOnMessageRegistered = true;
             } else {
                 log('webviewApi.onMessage missing');
             }
@@ -635,6 +637,7 @@
             if (window.webviewApi?.postMessage) {
                 applyDebugUI();
                 postToPlugin({name: 'uiReady'});
+                window.__mcUiReadySent = true;
                 log('uiReady sent');
 
                 // Desktop/Mobile: panel can be hidden/shown without reloading the plugin backend.
