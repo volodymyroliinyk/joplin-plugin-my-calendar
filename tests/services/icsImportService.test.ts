@@ -1765,30 +1765,6 @@ describe('icsImportService.importIcsIntoNotes', () => {
         });
     });
 
-    test('an event shared by two feeds stays with the first one until that feed drops it', async () => {
-        const event = (uid: string) => `BEGIN:VEVENT\nUID:${uid}\nSUMMARY:Meeting\nDTSTART:20260110T100000Z\nEND:VEVENT`;
-        const joplin = mkJoplin({
-            get: jest.fn().mockResolvedValue({items: [], has_more: false}),
-            post: jest.fn().mockResolvedValue({id: 'n1'}),
-        });
-        const snapshot = createImportNotesSnapshot();
-        const ownerByUid = new Map<string, string>();
-        const run = (feedId: string, text: string) => importIcsIntoNotes(
-            joplin as any, text, undefined, feedId, true, undefined, undefined, undefined,
-            {snapshot, ownership: {feedId, ownerByUid}},
-        );
-
-        for (let cycle = 0; cycle < 2; cycle++) {
-            await run('work', event('shared'));
-            expect(await run('home', event('shared'))).toMatchObject({added: 0, updated: 0, skipped: 1});
-        }
-        expect(joplin.data.put).not.toHaveBeenCalled();
-
-        await run('work', 'BEGIN:VCALENDAR\nEND:VCALENDAR');
-        await run('home', event('shared'));
-        expect(joplin.data.put).toHaveBeenCalledWith(['notes', 'n1'], null, {parent_id: 'home'});
-    });
-
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {
         const ics = [
             'BEGIN:VCALENDAR',

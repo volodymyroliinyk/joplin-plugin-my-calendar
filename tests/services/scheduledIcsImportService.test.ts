@@ -174,8 +174,10 @@ describe('scheduledIcsImportService', () => {
             {url: 'https://example.com/b.ics', notebookTitle: 'Personal'},
         ]);
         const downloadIcs = jest.fn()
-            .mockRejectedValueOnce(new Error('boom'))
-            .mockResolvedValueOnce('BEGIN:VCALENDAR\nEND:VCALENDAR');
+            .mockImplementation(async (url: string) => {
+                if (url.endsWith('/a.ics')) throw new Error('boom');
+                return 'BEGIN:VCALENDAR\nEND:VCALENDAR';
+            });
 
         const onAfterImport = jest.fn();
         const joplin = {

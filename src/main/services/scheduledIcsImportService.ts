@@ -216,7 +216,7 @@ export async function startScheduledIcsImport(
     let running = false;
     let configVersion = 0;
     // Kept between cycles so that a feed that fails to download once does not lose its events.
-    const ownerByUid = new Map<string, string>();
+    let ownerByUid = new Map<string, number>();
     let runningCompletion: Promise<void> | null = null;
     let resolveRunningCompletion: (() => void) | null = null;
 
@@ -251,7 +251,8 @@ export async function startScheduledIcsImport(
             const importAlarmRangeDays = await getIcsImportAlarmRangeDays(joplin);
             const defaultEventColor = await getDefaultEventColor(joplin);
 
-            for (const entry of entries) {
+            // The last entry owns shared events, so import it first: the others then skip them instead of moving them twice.
+            for (const [feedIndex, entry] of [...entries.entries()].reverse()) {
                 const url = entry.url;
                 const safeUrl = maskUrl(url);
                 try {
@@ -282,7 +283,7 @@ export async function startScheduledIcsImport(
                         defaultEventColor || undefined,
                         importAlarmRangeDays,
                         undefined,
-                        {snapshot, ownership: {feedId: `${url}\n${entry.notebookTitle}`, ownerByUid}},
+                        {snapshot, ownership: {feedIndex, ownerByUid}},
                     );
                     if (hasNoteChanges(result)) notesChanged = true;
                     mergeSummary(summary, result);
@@ -331,7 +332,8 @@ export async function startScheduledIcsImport(
         if (activeCycle) await activeCycle;
         if (disposed) return;
         configVersion += 1;
-        ownerByUid.clear();
+        // A new map, because an import that is still running may write to the old one.
+        ownerByUid = new Map();
         const version = configVersion;
 
         const entries = await getScheduledIcsImportEntries(joplin);

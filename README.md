@@ -167,8 +167,8 @@ https://example.com/calendar.ics | Work ;; https://example.com/home.ics | Person
 `;;` separates entries. `|` separates the URL from the exact notebook title. The interval can be set from 5 to 1440
 minutes. Use the download button in the calendar toolbar to run all scheduled imports now.
 
-If the same event appears in several scheduled calendars, it is kept once, in the notebook of the first calendar in the
-list.
+Importing the same event into another notebook moves it there without a duplicate. If the same event appears in several
+scheduled calendars, it is kept in the notebook of the last one in the list.
 
 ### ICS alarm reminders
 

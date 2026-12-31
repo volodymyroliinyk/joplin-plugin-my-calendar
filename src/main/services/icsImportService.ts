@@ -105,12 +105,14 @@ export type ImportNotesSnapshot = {
 };
 
 /**
- * Assigns each UID to one feed. The same meeting often appears in several calendars; without an
- * owner, every feed would rewrite the note and move it to its own notebook in every cycle.
+ * Assigns each UID to one feed. The same event may appear in several calendars, or one calendar may be
+ * listed with two notebooks. The latest import normally moves the event to its notebook, so the last feed
+ * in the list wins; without an owner, all feeds would move the note back and forth in every cycle.
  */
 export type FeedOwnership = {
-    feedId: string;
-    ownerByUid: Map<string, string>;
+    /** Position of the feed in the list. */
+    feedIndex: number;
+    ownerByUid: Map<string, number>;
 };
 
 export type ImportContext = {
@@ -454,17 +456,17 @@ function trackNoteWrites(joplin: Joplin, rows: ExistingNoteRow[]): Joplin {
 
 function isOwnedByAnotherFeed(ownership: FeedOwnership | undefined, uid: string): boolean {
     const owner = ownership?.ownerByUid.get(uid);
-    return owner !== undefined && owner !== ownership?.feedId;
+    return owner !== undefined && owner !== ownership?.feedIndex;
 }
 
-/** Claims free UIDs of this feed and releases the ones it no longer contains. */
-function updateFeedOwnership({feedId, ownerByUid}: FeedOwnership, events: IcsEvent[]): void {
+/** Claims UIDs that are free or owned by an earlier feed, and releases the ones this feed no longer contains. */
+function updateFeedOwnership({feedIndex, ownerByUid}: FeedOwnership, events: IcsEvent[]): void {
     const uids = new Set(events.map((ev) => (ev.uid || '').trim()).filter(Boolean));
     for (const [uid, owner] of ownerByUid) {
-        if (owner === feedId && !uids.has(uid)) ownerByUid.delete(uid);
+        if (owner === feedIndex && !uids.has(uid)) ownerByUid.delete(uid);
     }
     for (const uid of uids) {
-        if (!ownerByUid.has(uid)) ownerByUid.set(uid, feedId);
+        if ((ownerByUid.get(uid) ?? -1) < feedIndex) ownerByUid.set(uid, feedIndex);
     }
 }
 
