@@ -227,6 +227,7 @@ function expandOccurrencesInRange(
     };
     const push = (start: number, out: UiOccurrence[]) => {
         if (start >= toUtc) return false;
+        if (start < firstStart) return true;
         const end = dur ? start + dur : start;
         if (!eventOverlapsRange(start, end, fromUtc, toUtc)) return true;
         if (excludedStarts.has(start)) return true;
@@ -250,6 +251,9 @@ function expandOccurrencesInRange(
     const baseLocal = parseYmdHmsLocal(baseStartText);
     const baseY = baseLocal.Y, baseM = baseLocal.M, baseD = baseLocal.D;
     const baseH = baseLocal.h, baseMin = baseLocal.m, baseS = baseLocal.sec;
+    // The first week or month may contain matching days before the start. Resolved like the occurrences,
+    // so that a start in the repeated hour of a daylight saving change is not skipped itself.
+    const firstStart = zonedTimeToUtcMsOrNull(baseY, baseM, baseD, baseH, baseMin, baseS, tz, ev) ?? ev.startUtc;
     const until = ev.repeatUntilUtc ?? toUtc;
     const step = Math.max(1, ev.repeatInterval || 1);
     const eventContext = {id: ev.id, title: ev.title};

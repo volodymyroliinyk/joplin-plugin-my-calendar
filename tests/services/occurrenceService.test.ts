@@ -479,3 +479,38 @@ describe.each(['UTC', 'Europe/Kyiv', 'America/New_York', 'Asia/Kolkata'])('expli
         expect(event.endUtc).toBe(Date.UTC(2026, 0, 5, 9));
     });
 });
+
+describe('occurrences before the event start', () => {
+    const starts = (...lines: string[]) => expandAllInRange(
+        parseEventsFromBody('n1', '', ['```mycalendar-event', 'title: T', ...lines, '```'].join('\n')),
+        Date.UTC(2027, 0, 1),
+        Date.UTC(2027, 1, 28),
+    ).map((o) => new Date(o.startUtc).toISOString().slice(0, 10));
+
+    test('weekly: earlier weekdays of the first week are skipped, also when repeating every two weeks', () => {
+        expect(starts('start: 2027-01-06 08:00', 'tz: Europe/Kyiv', 'repeat: weekly', 'byweekday: MO,WE', 'repeat_until: 2027-01-13'))
+            .toEqual(['2027-01-06', '2027-01-11', '2027-01-13']);
+        expect(starts('start: 2027-01-06 08:00+00:00', 'repeat: weekly', 'repeat_interval: 2', 'byweekday: MO,WE', 'repeat_until: 2027-01-20'))
+            .toEqual(['2027-01-06', '2027-01-18', '2027-01-20']);
+    });
+
+    test('monthly: an earlier day of the first month is skipped', () => {
+        expect(starts('start: 2027-01-10 08:00', 'tz: UTC', 'repeat: monthly', 'bymonthday: 5')).toEqual(['2027-02-05']);
+    });
+
+    test('alarms skip them too', () => {
+        const occurrences = expandOccurrences(
+            {uid: 'u', title: 'T', start: '2027-01-06 08:00:00+00:00', repeat: 'weekly', byweekday: 'MO,WE'},
+            new Date(Date.UTC(2027, 0, 1)),
+            new Date(Date.UTC(2027, 0, 12)),
+        );
+        expect(occurrences.map((o) => o.start.toISOString().slice(0, 10))).toEqual(['2027-01-06', '2027-01-11']);
+    });
+
+    test('a start in the repeated hour of a daylight saving change is kept', () => {
+        const [event] = parseEventsFromBody('n1', '',
+            '```mycalendar-event\nstart: 2026-10-25 03:30+02:00\ntz: Europe/Kyiv\nrepeat: weekly\n```');
+        const result = expandAllInRange([event], Date.UTC(2026, 9, 25), Date.UTC(2026, 10, 2));
+        expect(result).toHaveLength(2);
+    });
+});
