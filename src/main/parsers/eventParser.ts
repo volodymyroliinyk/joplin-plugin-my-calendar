@@ -332,6 +332,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
         const startText = fields.start;
         const endText = fields.end;
         const tz = fields.tz?.trim();
+        // Downstream Intl formatters throw on unknown zones, so only a validated IANA name may leave the parser.
+        const safeTz = normalizeTz(tz);
 
         const repeat = parseRepeatFreq(fields.repeat ?? '') ?? 'none';
         const repeatInterval = parseIntSafe(fields.repeat_interval) ?? 1;
@@ -372,7 +374,7 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
 
             startUtc,
             endUtc,
-            tz,
+            tz: safeTz,
 
             startText,
             endText,

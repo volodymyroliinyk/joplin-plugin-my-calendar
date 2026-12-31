@@ -374,7 +374,12 @@ export function expandAllInRange(evs: EventInput[], fromUtc: number, toUtc: numb
             });
             break;
         }
-        out.push(...expandOccurrencesInRange(ev, fromUtc, toUtc, remaining));
+        try {
+            out.push(...expandOccurrencesInRange(ev, fromUtc, toUtc, remaining));
+        } catch (error) {
+            // Notes are untrusted input: one broken event must not hide all the others.
+            warn('occurrence', 'Skipping event that cannot be expanded', {id: ev.id, error});
+        }
     }
     out.sort((a, b) => a.startUtc - b.startUtc || a.occurrenceId.localeCompare(b.occurrenceId));
     return out;

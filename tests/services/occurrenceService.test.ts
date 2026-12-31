@@ -12,7 +12,7 @@ import {
     MAX_OCCURRENCES_PER_REQUEST,
 } from '../../src/main/services/occurrenceService';
 import {IcsEvent} from '../../src/main/types/icsTypes';
-import {EventInput} from '../../src/main/parsers/eventParser';
+import {EventInput, parseEventsFromBody} from '../../src/main/parsers/eventParser';
 
 function isoLocal(d: Date): string {
     // for debugging/readability in asserts
@@ -378,5 +378,29 @@ describe('occurrenceService.expandOccurrences', () => {
             expect.stringContaining('Recurrence expansion truncated by per-request occurrence limit'),
             expect.objectContaining({limit: MAX_OCCURRENCES_PER_REQUEST}),
         );
+    });
+});
+
+describe('occurrenceService.expandAllInRange isolation', () => {
+    const from = Date.UTC(2026, 0, 1);
+    const to = Date.UTC(2026, 1, 1);
+    const block = (...lines: string[]) => ['```mycalendar-event', ...lines, '```'].join('\n');
+
+    test.each(['Kyiv', 'Eastern Standard Time'])('recurring event with tz "%s" and explicit offset stays usable', (tz) => {
+        const events = parseEventsFromBody('n1', '', block(
+            'title: Weekly', 'start: 2026-01-05 10:00:00+00:00', `tz: ${tz}`, 'repeat: weekly',
+        ));
+
+        expect(expandAllInRange(events, from, to)).toHaveLength(4);
+    });
+
+    test('an event that cannot be expanded does not hide the others', () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const [good] = parseEventsFromBody('good', '', block('title: Good', 'start: 2026-01-10 10:00:00+00:00'));
+        const broken = {...good, id: 'broken', tz: 'Not/AZone', repeat: 'daily' as const};
+
+        const result = expandAllInRange([broken, good], from, to);
+
+        expect(result.map((event) => event.id)).toEqual(['good']);
     });
 });
