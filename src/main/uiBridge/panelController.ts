@@ -421,7 +421,7 @@ export async function registerCalendarPanelController(
                     invalidateAllEventsCache();
                     clearRangeEventsCache();
                     await post({name: 'redrawMonth'});
-                    await showToast('info', 'Events cache cleared', 3000);
+                    await showToast('info', 'Calendar refreshed', 3000);
                     return;
                 }
 

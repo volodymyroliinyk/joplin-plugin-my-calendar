@@ -395,12 +395,12 @@ describe('src/ui/calendar.js', () => {
         expect(after).toBeGreaterThan(before);
     });
 
-    test('toolbar clear-cache button posts clearEventsCache', () => {
+    test('toolbar refresh button posts clearEventsCache', () => {
         const {getOnMessageCb, postMessage} = installWebviewApi();
         loadCalendarJsFresh();
         sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
 
-        const btn = document.querySelector('#mc-toolbar button[title="Clear events cache"]') as HTMLElement;
+        const btn = document.querySelector('#mc-toolbar button[title="Refresh calendar"]') as HTMLElement;
         expect(btn).toBeTruthy();
         btn.click();
 

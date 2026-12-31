@@ -1079,14 +1079,14 @@
                 wrap.appendChild(btnNext);
                 wrap.appendChild(title);
 
-                const btnClearCache = button('⟳', 'Clear events cache', () => {
+                const btnClearCache = button('⟳', 'Refresh calendar', () => {
                     isPickerOpen = false;
                     gridEvents = [];
                     setGridLoading(true);
                     postToPlugin({name: MSG.CLEAR_EVENTS_CACHE});
                 });
                 btnClearCache.classList.add('mc-cache-clear-btn');
-                btnClearCache.setAttribute('aria-label', 'Clear events cache');
+                btnClearCache.setAttribute('aria-label', 'Refresh calendar');
                 wrap.appendChild(btnClearCache);
 
                 if (uiSettings.scheduledIcsImportAvailable) {

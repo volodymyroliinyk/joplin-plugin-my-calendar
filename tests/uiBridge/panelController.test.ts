@@ -796,7 +796,7 @@ describe('panelController', () => {
 
         expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'redrawMonth'});
-        expect(showToast).toHaveBeenCalledWith('info', 'Events cache cleared', 3000);
+        expect(showToast).toHaveBeenCalledWith('info', 'Calendar refreshed', 3000);
     });
 
     test('runScheduledIcsImport -> runs controller and posts completion', async () => {
