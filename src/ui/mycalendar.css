@@ -432,6 +432,11 @@ select::-webkit-scrollbar-thumb:hover,
     opacity: 0.6;
 }
 
+/* The browser draws the calendar icon and the date popup, and assumes a light page by default. */
+.mc-dark-theme input[type="date"] {
+    color-scheme: dark;
+}
+
 /* Today is a filled day number; the frame is only for the selected day. */
 .mc-today .mc-daynum {
     width: fit-content;

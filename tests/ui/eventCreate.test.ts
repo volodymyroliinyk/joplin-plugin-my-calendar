@@ -430,6 +430,7 @@ describe('src/ui/eventCreate.js', () => {
 
         const picker = qs('input[type="color"]') as HTMLInputElement;
         expect(picker.value.toLowerCase()).toBe('#007c7c');
+        expect(qs('#mc-event-create-form').classList.contains('mc-dark-theme')).toBe(false);
 
         document.documentElement.style.setProperty('--joplin-background-color', '#101010');
         sendPluginMessage(getOnMessageCb, {
@@ -439,6 +440,7 @@ describe('src/ui/eventCreate.js', () => {
         });
 
         expect(picker.value.toLowerCase()).toBe('#00e5e5');
+        expect(qs('#mc-event-create-form').classList.contains('mc-dark-theme')).toBe(true);
     });
 
     test('uiSettings keeps the color chosen by the user until the form is reset', () => {

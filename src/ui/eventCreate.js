@@ -778,6 +778,10 @@
             }
         }
 
+        function updateThemeClass() {
+            form.classList.toggle('mc-dark-theme', isDarkTheme());
+        }
+
         function updateDateInputModes() {
             const allDay = !!allDayInput.checked;
             startTimeSelect.disabled = allDay;
@@ -1162,6 +1166,7 @@
                 if (typeof msg.defaultEventColorDark === 'string') {
                     uiSettings.defaultEventColorDark = msg.defaultEventColorDark;
                 }
+                updateThemeClass();
                 if (!colorChosenByUser) colorInput.value = getDefaultEventColor();
                 if (msg.timeFormat === '12h' || msg.timeFormat === '24h') {
                     uiSettings.timeFormat = msg.timeFormat;
@@ -1170,6 +1175,7 @@
             }
         });
 
+        updateThemeClass();
         postToPlugin({name: MSG.UI_READY});
         requestFolders();
         requestTags();
