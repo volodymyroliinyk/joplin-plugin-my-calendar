@@ -1293,6 +1293,7 @@
 
                 // The grid may be repainted in place, so days that lost their events need clearing.
                 body.querySelectorAll('.mc-count').forEach((badge) => badge.remove());
+                body.querySelectorAll('.mc-has-events').forEach((cell) => cell.classList.remove('mc-has-events'));
 
                 // Gather events by day (store per-day slices so multi-day events render correctly)
                 const byDay = new Map(); // dayStartTs (local midnight epoch ms) -> [{ ev, slice }]
@@ -1351,6 +1352,8 @@
                     // Counter in the upper right corner
                     badge.textContent = String(events.length);
                     badge.style.display = 'block';
+                    // Days without this class reserve the space of the counter in CSS.
+                    cell.classList.add('mc-has-events');
                 });
             }
 

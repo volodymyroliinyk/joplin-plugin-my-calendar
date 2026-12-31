@@ -291,6 +291,7 @@ describe('src/ui/calendar.js', () => {
         expect(findGridCells()[5]).toBe(first);
         expect(first.querySelector('.mc-count')).toBeNull();
         expect(second.querySelector('.mc-count')?.textContent).toBe('1');
+        expect(Array.from(document.querySelectorAll('.mc-has-events'))).toEqual([second]);
         expect(document.querySelector('#mc-events-list')?.textContent).not.toContain('Before sync');
     });
 

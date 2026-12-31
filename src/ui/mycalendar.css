@@ -378,6 +378,20 @@ select::-webkit-scrollbar-thumb:hover,
     font-size: var(--mc-count-font);
 }
 
+/* A day without events reserves the space of the counter, so the grid does not change its height between months. */
+.mc-cell {
+    --mc-count-padding: 3px 4px;
+}
+
+.mc-cell:not(.mc-has-events)::after {
+    content: "0";
+    display: block;
+    visibility: hidden;
+    box-sizing: border-box;
+    line-height: 14px;
+    padding: var(--mc-count-padding);
+}
+
 /* Optional: keep borders visually consistent at tiny widths */
 #mc-grid {
     border-radius: var(--mc-radius);
@@ -596,7 +610,7 @@ select::-webkit-scrollbar-thumb:hover,
     align-items: center;
     justify-content: center;
     line-height: 14px;
-    padding: 3px 4px;
+    padding: var(--mc-count-padding);
     box-sizing: border-box;
     border-radius: 3px;
     background: var(--mc-count-bg);
@@ -607,8 +621,8 @@ select::-webkit-scrollbar-thumb:hover,
 
 /* Desktop-only nudge: font metrics can make the digit look slightly top-shifted */
 @media (pointer: fine) and (hover: hover) {
-    .mc-count {
-        padding: 3px 4px 2px;
+    .mc-cell {
+        --mc-count-padding: 3px 4px 2px;
     }
 }
 
@@ -1501,8 +1515,8 @@ select::-webkit-scrollbar-thumb:hover,
         background: var(--mc-weekend-head-bg);
     }
 
-    .mc-count {
-        padding: 2px 2px;
+    .mc-cell {
+        --mc-count-padding: 2px 2px;
     }
 
     #mc-event-create,
