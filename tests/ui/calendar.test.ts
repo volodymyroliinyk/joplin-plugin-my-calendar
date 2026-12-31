@@ -395,6 +395,82 @@ describe('src/ui/calendar.js', () => {
         expect(labels(at(1, 0))[1]).not.toBe('All day');
     });
 
+    describe('keyboard', () => {
+        const press = (key: string) => {
+            const event = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+            document.activeElement!.dispatchEvent(event);
+            return event;
+        };
+        const selectedDate = () => {
+            const d = new Date(Number(findSelectedCell()!.dataset.utc));
+            return [d.getFullYear(), d.getMonth() + 1, d.getDate()];
+        };
+        const start = (now: string) => {
+            jest.setSystemTime(new Date(now));
+            const api = installWebviewApi();
+            loadCalendarJsFresh();
+            sendPluginMessage(api.getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+            return api;
+        };
+
+        test('arrows and Page keys move the selected day, also to other months, and keep the focus', () => {
+            start('2026-01-31T12:00:00');
+            expect(findGridCells().filter((cell) => cell.tabIndex === 0)).toEqual([findSelectedCell()]);
+            findSelectedCell()!.focus();
+
+            for (const [key, expected] of [
+                ['ArrowRight', [2026, 2, 1]], ['ArrowLeft', [2026, 1, 31]], ['ArrowUp', [2026, 1, 24]], ['ArrowDown', [2026, 1, 31]],
+                ['PageDown', [2026, 2, 28]], ['PageUp', [2026, 1, 28]], ['ArrowDown', [2026, 2, 4]], ['ArrowDown', [2026, 2, 11]],
+            ] as const) {
+                expect(press(key).defaultPrevented).toBe(true);
+                expect(selectedDate()).toEqual(expected);
+                expect(document.activeElement).toBe(findSelectedCell());
+            }
+            expect(document.querySelector('#mc-picker-trigger')?.textContent).toContain('February');
+            expect(press('Tab').defaultPrevented).toBe(false);
+        });
+
+        test('Enter opens an event, and days announce their events', () => {
+            const {postMessage, getOnMessageCb} = start('2026-01-15T12:00:00');
+            const dayTs = Number(findSelectedCell()!.dataset.utc);
+            sendPluginMessage(getOnMessageCb, {
+                name: 'rangeEvents', events: [{id: 'n1', title: 'Event', startUtc: dayTs + 1, endUtc: dayTs + 2}],
+            });
+            expect(findSelectedCell()?.getAttribute('aria-label')).toMatch(/2026.*events: 1$/);
+
+            (document.querySelector('.mc-event') as HTMLElement).focus();
+            press('Enter');
+
+            expect(postMessage).toHaveBeenCalledWith({name: 'openNote', id: 'n1'});
+        });
+
+        test('the month picker opens, closes with Escape, and selects a month', () => {
+            start('2026-01-15T12:00:00');
+            const trigger = () => document.querySelector('.mc-picker-button') as HTMLElement;
+            trigger().focus();
+
+            press('Enter');
+            expect(trigger().getAttribute('aria-expanded')).toBe('true');
+            press('Escape');
+            expect(document.querySelector('.mc-picker-dropdown')).toBeNull();
+            expect(document.activeElement).toBe(trigger());
+
+            press(' ');
+            (document.querySelectorAll('.mc-picker-month')[5] as HTMLElement).focus();
+            press('Enter');
+            expect(selectedDate()).toEqual([2026, 6, 1]);
+            expect(document.activeElement).toBe(trigger());
+        });
+
+        test('a toolbar button keeps the focus after it redraws the month', () => {
+            start('2026-01-15T12:00:00');
+            const next = () => document.querySelector('button[title="Next month"]') as HTMLElement;
+            next().focus();
+            next().click();
+            expect(document.activeElement).toBe(next());
+        });
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();

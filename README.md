@@ -141,6 +141,11 @@ Without an offset or `tz`, the value is a local floating time and is shown as wr
 
 The day list always shows times in the timezone of your device.
 
+### Keyboard
+
+Use `Tab` to move between the toolbar, the calendar, and the day list. In the calendar, arrow keys select a day and
+`Page Up` / `Page Down` change the month. `Enter` or `Space` opens the selected event or button.
+
 ## Import ICS calendars
 
 ICS import is available on desktop.

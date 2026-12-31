@@ -451,6 +451,16 @@ select::-webkit-scrollbar-thumb:hover,
     color-scheme: dark;
 }
 
+/* Inside the element, because the grid and the day list cut off everything outside of them. */
+.mc-cell:focus-visible,
+.mc-event:focus-visible,
+.mc-picker-month:focus-visible,
+.mc-picker-button:focus-visible,
+.mc-calendar-nav-btn:focus-visible {
+    outline: 2px solid var(--joplin-url-color, currentColor);
+    outline-offset: -2px;
+}
+
 /* Today is a filled day number; the frame is only for the selected day. */
 .mc-today .mc-daynum {
     width: fit-content;

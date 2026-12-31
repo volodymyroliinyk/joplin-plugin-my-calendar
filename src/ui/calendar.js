@@ -953,10 +953,22 @@
                 b.className = 'mc-btn';
                 b.type = 'button';
                 b.title = title;
+                b.dataset.focusKey = title;
                 b.textContent = text;
                 b.addEventListener('click', onClick);
                 b.classList.add('mc-calendar-nav-btn');
                 return b;
+            }
+
+            /** Lets Tab reach a non-button element, and Enter or Space activate it. */
+            function makeKeyboardClickable(element) {
+                element.tabIndex = 0;
+                element.setAttribute('role', 'button');
+                element.addEventListener('keydown', (event) => {
+                    if (event.target !== element || (event.key !== 'Enter' && event.key !== ' ')) return;
+                    event.preventDefault();
+                    element.click();
+                });
             }
 
             function renderMonthYearPicker() {
@@ -1004,6 +1016,8 @@
                         mBtn.classList.add('mc-active');
                     }
                     mBtn.textContent = name;
+                    mBtn.dataset.focusKey = `month-${idx}`;
+                    makeKeyboardClickable(mBtn);
                     mBtn.addEventListener('click', () => {
                         showMonth(new Date(pickerYear, idx, 1));
                         isPickerOpen = false;
@@ -1039,6 +1053,8 @@
             function renderToolbar() {
                 const root = $toolbar();
                 if (!root) return;
+                // The toolbar is rebuilt on every action; keep the focus so that keys can be pressed repeatedly.
+                const focusKey = root.contains(document.activeElement) ? document.activeElement.dataset.focusKey : undefined;
                 root.innerHTML = '';
                 const wrap = document.createElement('div');
                 wrap.className = 'mc-toolbar-inner';
@@ -1064,7 +1080,13 @@
                 const title = document.createElement('div');
                 title.className = 'mc-title';
                 title.id = 'mc-picker-trigger';
-                title.innerHTML = `${monthLabel(current)} <span class="mc-picker-arrow">▾</span>`;
+                const pickerButton = document.createElement('span');
+                pickerButton.className = 'mc-picker-button';
+                pickerButton.dataset.focusKey = 'picker';
+                pickerButton.setAttribute('aria-expanded', String(isPickerOpen));
+                pickerButton.innerHTML = `${monthLabel(current)} <span class="mc-picker-arrow" aria-hidden="true">▾</span>`;
+                makeKeyboardClickable(pickerButton); // the click bubbles to the title
+                title.appendChild(pickerButton);
                 title.addEventListener('click', (e) => {
                     e.stopPropagation();
                     isPickerOpen = !isPickerOpen;
@@ -1109,7 +1131,18 @@
                 }
 
                 root.appendChild(wrap);
+
+                if (focusKey) {
+                    const next = root.querySelector(`[data-focus-key="${focusKey}"]`) || root.querySelector('[data-focus-key="picker"]');
+                    next.focus({preventScroll: true});
+                }
             }
+
+            $toolbar()?.addEventListener('keydown', (event) => {
+                if (event.key !== 'Escape' || !isPickerOpen) return;
+                isPickerOpen = false;
+                renderToolbar();
+            });
 
             document.addEventListener('click', () => {
                 if (isPickerOpen) {
@@ -1168,6 +1201,7 @@
                 const todayTs = localMidnightTs(new Date());
                 const grid = $grid();
                 if (!grid) return;
+                const hadFocus = grid.contains(document.activeElement);
                 grid.innerHTML = '';
                 grid.classList.toggle('mc-show-week-numbers', !!uiSettings.showWeekNumbers);
 
@@ -1202,6 +1236,7 @@
 
                 const body = document.createElement('div');
                 body.className = 'mc-grid-body';
+                body.addEventListener('keydown', handleGridKey);
 
 
                 for (let i = 0; i < 42; i++) {
@@ -1231,8 +1266,12 @@
                     // from adjacent months shown in the 6-week grid).
                     if (cellTs < todayTs) cell.classList.add('mc-past');
 
-                    if (selectedDayUtc === cellTs) cell.classList.add('mc-selected');
-                    if (todayTs === cellTs) cell.classList.add('mc-today');
+                    if (todayTs === cellTs) {
+                        cell.classList.add('mc-today');
+                        cell.setAttribute('aria-current', 'date');
+                    }
+                    makeKeyboardClickable(cell);
+                    setCellLabel(cell, 0);
 
                     const n = document.createElement('div');
                     n.className = 'mc-daynum';
@@ -1250,15 +1289,63 @@
                 }
 
                 grid.appendChild(body);
+                paintSelection();
+                if (hadFocus) focusSelectedDay();
+            }
+
+            function setCellLabel(cell, eventCount) {
+                const date = new Date(Number(cell.dataset.utc))
+                    .toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+                cell.setAttribute('aria-label', eventCount ? `${date}, events: ${eventCount}` : date);
+            }
+
+            function focusSelectedDay() {
+                document.querySelector('#mc-grid .mc-cell.mc-selected')?.focus({preventScroll: true});
+            }
+
+            /** Arrow keys move the selected day, Page Up and Page Down change the month. */
+            function handleGridKey(event) {
+                if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+                const day = new Date(selectedDayUtc);
+                const dayStep = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[event.key];
+                const monthStep = {PageUp: -1, PageDown: 1}[event.key];
+                if (dayStep) {
+                    day.setDate(day.getDate() + dayStep);
+                } else if (monthStep) {
+                    const lastDay = new Date(day.getFullYear(), day.getMonth() + monthStep + 1, 0).getDate();
+                    day.setMonth(day.getMonth() + monthStep, Math.min(day.getDate(), lastDay));
+                } else {
+                    return;
+                }
+                event.preventDefault();
+
+                selectDay(localMidnightTs(day));
+                const isVisible = document.querySelector(`#mc-grid .mc-cell[data-utc="${selectedDayUtc}"]`);
+                if (isVisible && dayStep) {
+                    renderDayEvents(selectedDayUtc);
+                    paintSelection();
+                    focusSelectedDay();
+                } else {
+                    current = startOfMonthLocal(day);
+                    drawMonth();
+                }
             }
 
 
             function paintSelection() {
                 const body = document.querySelector('#mc-grid .mc-grid-body');
                 if (!body) return;
-                body.querySelectorAll('.mc-cell').forEach(c => c.classList.remove('mc-selected'));
+                body.querySelectorAll('.mc-cell').forEach((c) => {
+                    c.classList.remove('mc-selected');
+                    c.setAttribute('aria-pressed', 'false');
+                    c.tabIndex = -1; // Tab stops only at the selected day; arrows reach the others
+                });
                 const sel = body.querySelector(`.mc-cell[data-utc="${selectedDayUtc}"]`);
-                if (sel) sel.classList.add('mc-selected');
+                if (sel) {
+                    sel.classList.add('mc-selected');
+                    sel.setAttribute('aria-pressed', 'true');
+                    sel.tabIndex = 0;
+                }
             }
 
             // Local time, like the grid, the order of the list and the timeline, even if the event has its own timezone.
@@ -1293,7 +1380,10 @@
 
                 // The grid may be repainted in place, so days that lost their events need clearing.
                 body.querySelectorAll('.mc-count').forEach((badge) => badge.remove());
-                body.querySelectorAll('.mc-has-events').forEach((cell) => cell.classList.remove('mc-has-events'));
+                body.querySelectorAll('.mc-has-events').forEach((cell) => {
+                    cell.classList.remove('mc-has-events');
+                    setCellLabel(cell, 0);
+                });
 
                 // Gather events by day (store per-day slices so multi-day events render correctly)
                 const byDay = new Map(); // dayStartTs (local midnight epoch ms) -> [{ ev, slice }]
@@ -1354,6 +1444,7 @@
                     badge.style.display = 'block';
                     // Days without this class reserve the space of the counter in CSS.
                     cell.classList.add('mc-has-events');
+                    setCellLabel(cell, events.length);
                 });
             }
 
@@ -1473,6 +1564,8 @@
                     li.addEventListener('click', () => {
                         postToPlugin({name: 'openNote', id: ev.id});
                     });
+
+                    makeKeyboardClickable(li);
 
                     li.dataset.startUtc = String(slice.startUtc);
                     li.dataset.endUtc = String(slice.endUtc ?? slice.startUtc);
