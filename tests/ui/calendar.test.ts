@@ -250,6 +250,20 @@ describe('src/ui/calendar.js', () => {
         expect(items[0].textContent).toContain('Event 1');
     });
 
+    test('rangeEvents: an event spanning thousands of years marks every visible day', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+
+        // Walking every day of the event instead of the grid exhausts the heap here.
+        sendPluginMessage(getOnMessageCb, {
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'Typo', startUtc: Date.UTC(1900, 0, 1), endUtc: Date.UTC(9999, 0, 1), tz: 'UTC'}],
+        });
+
+        expect(findGridCells().filter((cell) => cell.querySelector('.mc-count')?.textContent === '1')).toHaveLength(42);
+    });
+
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();

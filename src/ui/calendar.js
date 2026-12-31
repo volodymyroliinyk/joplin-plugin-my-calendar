@@ -1274,9 +1274,12 @@
 
                 // Gather events by day (store per-day slices so multi-day events render correctly)
                 const byDay = new Map(); // dayStartTs (local midnight epoch ms) -> [{ ev, slice }]
+                const gridStart = startOfCalendarGridLocal(current).getTime();
+                const gridEnd = endOfCalendarGridLocal(current).getTime();
                 for (const ev of gridEvents) {
-                    const startDay = localMidnightTs(new Date(ev.startUtc));
-                    const endDay = localMidnightTs(new Date((ev.endUtc ?? ev.startUtc)));
+                    // Walk only visible days: an event may span years (e.g. a typo in the end date).
+                    const startDay = localMidnightTs(new Date(Math.max(ev.startUtc, gridStart)));
+                    const endDay = localMidnightTs(new Date(Math.min(ev.endUtc ?? ev.startUtc, gridEnd - 1)));
                     for (let ts = startDay; ts <= endDay; ts = nextLocalMidnightTs(ts)) {
                         const slice = sliceEventForDay(ev, ts);
                         if (!slice) continue;
