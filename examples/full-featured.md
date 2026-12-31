@@ -12,4 +12,4 @@ description: A deep dive into Joplin's API and plugin development.
 Bring a laptop with the development profile already configured.
 ```
 
-Continuation lines belong to `description`, so multiline descriptions remain readable in the calendar day view.
+Continuation lines belong to `description`, so multiline descriptions remain readable in the note.
