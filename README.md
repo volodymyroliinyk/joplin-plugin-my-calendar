@@ -123,7 +123,8 @@ Use one of these forms:
 start: 2026-02-04 10:00+02:00
 ```
 
-The UTC offset makes the time clear on every device.
+The UTC offset makes the time clear on every device. A repeating event keeps this offset all year, so its local time can
+move by an hour when daylight saving time changes. Use `tz` to keep the same local time.
 
 ```text
 start: 2026-02-04 10:00

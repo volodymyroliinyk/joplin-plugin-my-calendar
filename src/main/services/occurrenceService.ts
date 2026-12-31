@@ -1,5 +1,5 @@
 import {IcsEvent} from '../types/icsTypes';
-import {EventInput, parseDateTimeToUTC, parseRepeatUntilToUTC} from '../parsers/eventParser';
+import {EventInput, getExplicitOffset, parseDateTimeToUTC, parseRepeatUntilToUTC, withDefaultOffset} from '../parsers/eventParser';
 import {
     parseYmdHmsLocal,
     zonedTimeToUtcMs,
@@ -55,45 +55,29 @@ function parseTzSafe(tz?: string): string {
     return normalizeTimeZone(tz) || Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-function hasExplicitOffsetOrZulu(text?: string): boolean {
-    if (!text) return false;
-    const trimmed = text.trim();
-    return /(?:[+-]\d{2}:?\d{2}|Z)$/i.test(trimmed);
-}
-
-function resolveOccurrenceTimeZone(ev: IcsEvent): string {
-    if (ev.tz) return parseTzSafe(ev.tz);
-    if (
-        hasExplicitOffsetOrZulu(ev.start) ||
-        hasExplicitOffsetOrZulu(ev.end) ||
-        hasExplicitOffsetOrZulu(ev.repeat_until)
-    ) {
-        return 'UTC';
-    }
-    return parseTzSafe();
-}
-
-function toUtcOrNull(text: string | undefined, tz: string): number | null {
+function toUtcOrNull(text: string | undefined, tz?: string): number | null {
     if (!text) return null;
     return parseDateTimeToUTC(text, tz);
 }
 
 // Cached events are expanded again for every month shown. Keyed by the exdates array, which is
 // never mutated after parsing, so entries disappear together with their event.
-const excludedStartsCache = new WeakMap<string[], { tz: string; starts: Set<number> }>();
+const excludedStartsCache = new WeakMap<string[], { zone: string; starts: Set<number> }>();
 const NO_EXCLUDED_STARTS: ReadonlySet<number> = new Set<number>();
 
-function buildExcludedStartSet(exdates: string[] | undefined, tz: string): ReadonlySet<number> {
+/** Times without their own offset are read at the given offset, or else in the given timezone. */
+function buildExcludedStartSet(exdates: string[] | undefined, tz: string, offset?: string): ReadonlySet<number> {
     if (!exdates?.length) return NO_EXCLUDED_STARTS;
     const cached = excludedStartsCache.get(exdates);
-    if (cached?.tz === tz) return cached.starts;
+    const zone = offset ?? tz;
+    if (cached?.zone === zone) return cached.starts;
 
     const starts = new Set<number>();
     for (const exdate of exdates) {
-        const utc = toUtcOrNull(exdate, tz);
+        const utc = toUtcOrNull(withDefaultOffset(exdate, offset), tz);
         if (utc != null) starts.add(utc);
     }
-    excludedStartsCache.set(exdates, {tz, starts});
+    excludedStartsCache.set(exdates, {zone, starts});
     return starts;
 }
 
@@ -126,16 +110,20 @@ export function expandOccurrences(input: IcsEvent, windowStart: Date, windowEnd:
     if (!ev.start) return [];
     if (String(ev.status || '').trim().toLowerCase() === 'cancelled') return [];
 
-    const tz = resolveOccurrenceTimeZone(ev);
+    // Same rules as parseEventsFromBody(), so that alarms match the times shown in the calendar.
+    const offset = ev.tz ? undefined : getExplicitOffset(ev.start);
+    const tz = offset ? undefined : parseTzSafe(ev.tz);
     const startUtc = toUtcOrNull(ev.start, tz);
     if (startUtc == null) return [];
 
-    let endUtc = toUtcOrNull(ev.end, tz) ?? startUtc;
+    let endUtc = toUtcOrNull(withDefaultOffset(ev.end ?? '', offset), tz) ?? startUtc;
     if (ev.all_day) {
         endUtc = toInclusiveAllDayEndUtc(startUtc, endUtc);
     }
 
-    const repeatUntilUtc = ev.repeat_until ? (parseRepeatUntilToUTC(ev.repeat_until, tz) ?? undefined) : undefined;
+    const repeatUntilUtc = ev.repeat_until
+        ? (parseRepeatUntilToUTC(withDefaultOffset(ev.repeat_until, offset, '23:59:59'), tz) ?? undefined)
+        : undefined;
 
     const eventInput: EventInput = {
         id: ev.uid || 'ics',
@@ -162,13 +150,53 @@ export function expandOccurrences(input: IcsEvent, windowStart: Date, windowEnd:
     }));
 }
 
+/**
+ * Expands an event whose start has a UTC offset but no timezone, e.g. "2026-01-05 10:00+02:00".
+ * Such an event repeats at that offset on every device. Intl cannot take arbitrary offsets as a timezone
+ * in older Joplin builds, so the event is expanded in UTC with its clock shifted by the offset.
+ */
+function expandAtFixedOffset(
+    ev: EventInput,
+    offset: string,
+    fromUtc: number,
+    toUtc: number,
+    occurrenceLimit: number,
+): UiOccurrence[] {
+    const shift = Date.UTC(1970, 0, 1) - (parseDateTimeToUTC(`1970-01-01 00:00:00${offset}`) ?? 0);
+    const excludedStarts = buildExcludedStartSet(ev.exdates, 'UTC', offset);
+    const shifted = expandOccurrencesInRange({
+        ...ev,
+        tz: 'UTC',
+        startUtc: ev.startUtc + shift,
+        endUtc: ev.endUtc === undefined ? undefined : ev.endUtc + shift,
+        repeatUntilUtc: ev.repeatUntilUtc === undefined ? undefined : ev.repeatUntilUtc + shift,
+        exdates: undefined,
+    }, fromUtc + shift, toUtc + shift, occurrenceLimit);
+
+    return shifted
+        .filter((occurrence) => !excludedStarts.has(occurrence.startUtc - shift))
+        .map((occurrence) => {
+            const startUtc = occurrence.startUtc - shift;
+            return {
+                ...ev,
+                occurrenceId: `${ev.id}#${startUtc}`,
+                startUtc,
+                endUtc: occurrence.endUtc === undefined ? undefined : occurrence.endUtc - shift,
+            };
+        });
+}
+
 function expandOccurrencesInRange(
     ev: EventInput,
     fromUtc: number,
     toUtc: number,
     occurrenceLimit: number = MAX_OCCURRENCES_PER_EVENT,
 ): UiOccurrence[] {
-    // Invariant: recurring events must have timezone
+    const offset = getExplicitOffset(ev.startText);
+    if (ev.repeat !== 'none' && !ev.tz && offset) {
+        return expandAtFixedOffset(ev, offset, fromUtc, toUtc, occurrenceLimit);
+    }
+
     const tz = ev.tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
     if (ev.repeat !== 'none' && !ev.tz) {
@@ -217,7 +245,8 @@ function expandOccurrencesInRange(
     }
 
     const out: UiOccurrence[] = [];
-    const baseStartText = ev.startText || formatLocalYmdHms(ev.startUtc, tz);
+    // The written clock time belongs to the written offset, which may differ from the timezone.
+    const baseStartText = ev.startText && !offset ? ev.startText : formatLocalYmdHms(ev.startUtc, tz);
     const baseLocal = parseYmdHmsLocal(baseStartText);
     const baseY = baseLocal.Y, baseM = baseLocal.M, baseD = baseLocal.D;
     const baseH = baseLocal.h, baseMin = baseLocal.m, baseS = baseLocal.sec;

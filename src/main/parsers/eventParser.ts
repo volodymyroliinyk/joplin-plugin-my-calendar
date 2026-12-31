@@ -207,6 +207,20 @@ function isDateOnlyText(text: string): boolean {
     return /^\d{4}-\d{2}-\d{2}$/.test(text.trim());
 }
 
+const EXPLICIT_OFFSET_RE = /\d{2}:\d{2}\s*(Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Returns the UTC offset written in a date-time ("Z", "+02:00"), if there is one. */
+export function getExplicitOffset(text?: string): string | undefined {
+    return text?.trim().match(EXPLICIT_OFFSET_RE)?.[1];
+}
+
+/** Reads a date-time without its own offset at the given offset. Date-only values start at midnight. */
+export function withDefaultOffset(text: string, offset: string | undefined, dateOnlyTime = '00:00:00'): string {
+    const trimmed = text.trim();
+    if (!trimmed || !offset || getExplicitOffset(trimmed)) return text;
+    return isDateOnlyText(trimmed) ? `${trimmed} ${dateOnlyTime}${offset}` : `${trimmed}${offset}`;
+}
+
 export function parseRepeatUntilToUTC(text: string, tz?: string): number | null {
     const trimmed = text.trim();
     if (!trimmed) return null;
@@ -313,16 +327,19 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
         const startUtc = parseDateTimeToUTC(startText, tz);
         if (startUtc == null) continue;
 
+        // Without a timezone, the offset of the start applies to the whole event, not the device timezone.
+        const defaultOffset = safeTz ? undefined : getExplicitOffset(startText);
+
         let endUtc: number | undefined;
         if (endText) {
-            const e = parseDateTimeToUTC(endText, tz);
+            const e = parseDateTimeToUTC(withDefaultOffset(endText, defaultOffset), tz);
             if (e != null) endUtc = e;
         }
 
         // repeat_until parsed AFTER tz is known (order-independent)
         let repeatUntilUtc: number | undefined;
         if (fields.repeat_until) {
-            const u = parseRepeatUntilToUTC(fields.repeat_until, tz);
+            const u = parseRepeatUntilToUTC(withDefaultOffset(fields.repeat_until, defaultOffset, '23:59:59'), tz);
             if (u != null) repeatUntilUtc = u;
         }
 
