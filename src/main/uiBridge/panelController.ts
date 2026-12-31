@@ -133,6 +133,20 @@ type RangeCacheEntry = {
     events: Occurrence[];
 };
 
+// Fields used by src/ui/calendar.js. Descriptions, alarms and exclude dates can be large and
+// would be repeated for every occurrence.
+const PANEL_EVENT_FIELDS = [
+    'id', 'title', 'startUtc', 'endUtc', 'tz', 'color', 'hasAlarms', 'is_todo', 'todo_completed', 'is_completed',
+] as const satisfies ReadonlyArray<keyof Occurrence>;
+
+type PanelEvent = Partial<Pick<Occurrence, typeof PANEL_EVENT_FIELDS[number]>>;
+
+function toPanelEvent(event: Occurrence): PanelEvent {
+    return Object.fromEntries(
+        PANEL_EVENT_FIELDS.filter((field) => event[field] !== undefined).map((field) => [field, event[field]]),
+    );
+}
+
 function buildRangeIcsFilename(fromUtc: number, toUtc: number): string {
     return `mycalendar_${isoDate(fromUtc)}_${isoDate(toUtc)}.ics`;
 }
@@ -357,7 +371,7 @@ export async function registerCalendarPanelController(
                 case 'requestRangeEvents': {
                     if (!isValidUtcRange(msg.fromUtc, msg.toUtc)) return;
                     const list = await getRangeEvents(msg.fromUtc, msg.toUtc);
-                    await post({name: 'rangeEvents', events: list});
+                    await post({name: 'rangeEvents', events: list.map(toPanelEvent)});
                     return;
                 }
 

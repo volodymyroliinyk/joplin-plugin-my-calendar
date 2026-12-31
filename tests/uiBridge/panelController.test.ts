@@ -185,6 +185,22 @@ describe('panelController', () => {
         });
     });
 
+    test('requestRangeEvents -> sends only the fields the panel displays', async () => {
+        const {handler, postMessage, helpers} = await setup();
+        const shown = {
+            id: 'n1', title: 'T', startUtc: 11, endUtc: 12, tz: 'UTC', color: '#fff',
+            hasAlarms: true, is_todo: 1, todo_completed: 5, is_completed: 1,
+        };
+        (ensureAllEventsCache as jest.Mock).mockResolvedValue([]);
+        helpers.expandAllInRange.mockReturnValue([
+            {...shown, description: 'long text', location: 'Room', exdates: ['x'], valarms: [{trigger: '-PT5M'}]},
+        ]);
+
+        await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
+
+        expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'rangeEvents', events: [shown]});
+    });
+
     test('requestRangeEvents -> works with wrapped message payload', async () => {
         const {handler, postMessage, helpers} = await setup();
 
