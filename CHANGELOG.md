@@ -2,6 +2,54 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [1.8.4](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/compare/v1.8.3...v1.8.4) (2027-01-01)
+
+
+### ⚡ Performance Improvements
+
+* paint only the visible days of long events ([de69651](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/de696512f531e3e1d7054cf9183869a4d4b31a1f))
+* reread only changed notes after sync and imports ([c621654](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/c62165456ee5ccee569bb1022199c56999268ea8))
+* reuse date formatters and parsed exclude dates ([4aad415](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/4aad4154897080579e9448ee225540129e7ecbb9))
+* scan notes once per scheduled import cycle ([875e48d](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/875e48df1a6ce60e25b20c92754e83891a2b3c3d))
+* send only displayed event fields to the panel ([b049b07](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/b049b07daec6d5e2fc3722b0167d06c98af9ca18))
+* stop recalculating events on day click ([2d0d568](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/2d0d5683116d2c69ec1e2b63f37989dbac80cc87))
+
+
+### 👾 Bug Fixes
+
+* accept only real colors from event notes ([31733e1](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/31733e1a9ce787ccb9ede90cd397cf69c5bd2378))
+* correct the Future group title ([c00b503](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/c00b50364fe02baff7289bf54d8879b634b55f72))
+* distinguish today from the selected day ([0c860e2](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/0c860e20e0981f95043f21313a5bc9a707ab7fc8))
+* escape Markdown in imported reminder links ([a3503e1](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/a3503e1a25fce51cdd020ad59df22175f7aa7f87))
+* import events that use Windows timezone names ([71688e7](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/71688e71582afb30edb711465c60617db6339cd2))
+* keep calendar working when one event has an invalid timezone ([c51cea4](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/c51cea46311f730eea69fdcc0a86a344a503fa14))
+* keep existing reminders when the alarm setting cannot be read ([4bd00e6](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/4bd00e69862fab415b36349c944e1a5a5ff0b2ff))
+* keep note edits made while an ICS import is running ([aaff08e](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/aaff08e95448bca0f044459e08a7871d2404bd04))
+* keep private ICS links and reminder titles out of logs ([f249162](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/f249162ffc10afe7deaaabc102f8e207b6ad28f2))
+* keep the calendar height the same in every month ([86f91c8](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/86f91c85630d91301d51ba2a01050dec411946d3))
+* keep the chosen event color when settings are refreshed ([f454f54](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/f454f54fdd4e927cd4f144926de4366a4cf286ab))
+* let the last scheduled calendar own shared events ([e4aafbc](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/e4aafbc31e83a3d703545939c97a5b00669d7653))
+* limit the size of ICS imports ([6a6535b](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/6a6535b2b53b6c1324293d05f42728843f3c0e4a))
+* make the calendar usable with the keyboard ([4f489fd](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/4f489fd6e41d9e34e2889add5f282c6e28c3f714))
+* make the date picker icon visible in dark themes ([ff4c643](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/ff4c64365cfc5ab40df69325a6589b2a4c969653))
+* never leave scheduled ICS import stuck on a broken download ([0e9f9bd](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/0e9f9bddb8dbea32791e1f74190ca5f67270efc3))
+* prevent oversized event data from freezing the plugin ([8f5384f](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/8f5384f655a8ef985453797ea02d77d42da8e9c4))
+* process each backend message once in the calendar panel ([5fa5c7c](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/5fa5c7c895a38e428d9d838d491eabd96295ca6a))
+* rebuild events cache when it is invalidated mid-rebuild ([f887582](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/f88758200d205694ef4215a8abb59ca515285937))
+* run ICS imports one at a time to avoid duplicate notes ([1e4bf13](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/1e4bf13a9cf144b2363415deae4a9fba0abc06c1))
+* select a day of the month being shown ([c1496da](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/c1496da3ec891e1a5a5c33e6a84fb3a2ad954844))
+* show All day for events that fill the whole day ([3d99079](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/3d990795473d08e9f37e5c0684c389b08bf13ecd))
+* show event times in the local timezone in the day list ([4eff46b](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/4eff46b301820f3efa9e80614923a684ac1550ac))
+* show only the repeat fields that apply ([8f064ad](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/8f064ad974f7bace372545604eb10c56d7ce0b52))
+* show repeating events with a UTC offset at the right time ([ed190ba](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/ed190ba8554e9b51ec77a67a1b17c46967f3ceef))
+* skip repeat days before the event start ([c644691](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/c6446914c18a28b3cb8a45b397b3347c3103eec0))
+* stop event descriptions from overriding event fields ([f546093](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/f54609337b88b48cc162d02d87b25c1e571105d2))
+* stop moving events shared by several scheduled calendars ([16cdd7b](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/16cdd7b2dcba598606016f264ec058a41230f8d6))
+* suggest a one-hour event at the next quarter hour ([0e6bab2](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/0e6bab27acdc65857177eca27406fada6ddb7757))
+* update the calendar after sync ([dbddc1d](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/dbddc1ddb896437aa172c5ed3f9c30859cfe63ac))
+* use a clearer label for the calendar refresh button ([9a30966](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/9a309669f7b983eabc6d283f2d0fe6741352cbf3))
+* use the selected day in the event form ([4132994](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/commit/4132994cd8db063aa9d4fbcfe92caa339d00f7f8))
+
 ### [1.8.3](https://github.com/volodymyroliinyk/joplin-plugin-my-calendar/compare/v1.8.2...v1.8.3) (2026-12-03)
 
 
