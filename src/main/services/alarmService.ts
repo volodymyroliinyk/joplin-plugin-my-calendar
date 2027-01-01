@@ -17,7 +17,7 @@ import {
 } from '../settings/settings';
 import {Joplin} from '../types/joplin.interface';
 import {createNote, deleteNote, NoteItem, updateNote} from './joplinNoteService';
-import {err, log} from '../utils/logger';
+import {dbg, err} from '../utils/logger';
 import {getErrorText} from '../utils/errorUtils';
 import {createSafeTextReporter} from '../utils/statusNotifier';
 import {normalizeIcsEvent} from './calendarEventNormalizer';
@@ -335,7 +335,7 @@ export async function syncAlarmsForEvents(
 
                             await updateNote(joplin, alarm.id, patch);
                             alarmsUpdated++;
-                            log('alarmService', `Updated alarm: ${todoTitle}`);
+                            dbg('alarmService', `Updated alarm: ${todoTitle}`);
                         } catch (e) {
                             issues++;
                             err('alarmService', `ERROR updating alarm: ${key} - ${getErrorText(e)}`);
@@ -413,7 +413,7 @@ export async function syncAlarmsForEvents(
                             err('alarmService', `ERROR normalizing created alarm ${created.id}: ${key} - ${getErrorText(e)}`);
                         }
                     }
-                    log('alarmService', `Created alarm: ${todoTitle} due ${new Date(alarmTime).toISOString()}`);
+                    dbg('alarmService', `Created alarm: ${todoTitle} due ${new Date(alarmTime).toISOString()}`);
                 } catch (e) {
                     issues++;
                     err('alarmService', `ERROR creating alarm: ${key} - ${getErrorText(e)}`);

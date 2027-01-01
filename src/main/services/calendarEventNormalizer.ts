@@ -1,24 +1,36 @@
 import {IcsEvent} from '../types/icsTypes';
+import {WINDOWS_TIME_ZONES} from '../utils/windowsTimeZones';
 
 export const REPEAT_FREQUENCIES = ['none', 'daily', 'weekly', 'monthly', 'yearly'] as const;
 export type RepeatFrequency = typeof REPEAT_FREQUENCIES[number];
 
 const WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const TIME_ZONE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-    'Eastern Standard Time': 'America/New_York',
-});
 
-export function normalizeTimeZone(value?: string): string | undefined {
-    const input = String(value || '').trim();
-    if (!input) return undefined;
-    const timeZone = TIME_ZONE_ALIASES[input] || input;
+// Constructing Intl.DateTimeFormat is expensive and this runs several times per event.
+const MAX_CACHED_TIME_ZONES = 1000;
+const timeZoneCache = new Map<string, string | undefined>();
+
+function resolveTimeZone(input: string): string | undefined {
+    const timeZone = Object.prototype.hasOwnProperty.call(WINDOWS_TIME_ZONES, input) ? WINDOWS_TIME_ZONES[input] : input;
     try {
-        new Intl.DateTimeFormat('en-US', {timeZone}).format(new Date());
+        new Intl.DateTimeFormat('en-US', {timeZone});
         return timeZone;
     } catch {
         return undefined;
     }
+}
+
+export function normalizeTimeZone(value?: string): string | undefined {
+    const input = String(value || '').trim();
+    if (!input) return undefined;
+    if (timeZoneCache.has(input)) return timeZoneCache.get(input);
+
+    const timeZone = resolveTimeZone(input);
+    // Names come from untrusted notes, so keep the cache bounded.
+    if (timeZoneCache.size >= MAX_CACHED_TIME_ZONES) timeZoneCache.clear();
+    timeZoneCache.set(input, timeZone);
+    return timeZone;
 }
 
 export function normalizeRepeatFrequency(value: unknown): RepeatFrequency {

@@ -2,6 +2,7 @@
 
 import {IcsEvent, IcsValarm} from '../types/icsTypes';
 import {normalizeHexColor} from '../utils/colorUtils';
+import {escapeDescriptionLines} from '../utils/eventBlockFields';
 import {normalizeIcsEvent} from './calendarEventNormalizer';
 
 const MAX_TITLE_LEN = 500;
@@ -33,6 +34,11 @@ export function sanitizeForMarkdownBlock(input: unknown, singleLine = true): str
         s = s.replace(/[\r\n]+/g, ' ');
     }
     return s;
+}
+
+/** Escapes the characters that could close a Markdown link text or start an image or HTML tag. */
+function escapeMarkdownLinkText(text: string): string {
+    return text.replace(/[\\[\]<>]/g, '\\$&');
 }
 
 export function isValidHexColor(c?: string): boolean {
@@ -143,8 +149,11 @@ export function buildMyCalBlock(input: IcsEvent): string {
 
     if (ev.description) {
         // Description can be multiline in ICS.
-        // We sanitize to prevent breaking ``` but keep newlines.
-        pushKV(lines, 'description', ev.description, {singleLine: false, maxLen: MAX_DESCRIPTION_LEN});
+        // We sanitize to prevent breaking ``` but keep newlines, and escape lines that look like fields.
+        const description = sanitizeForMarkdownBlock(ev.description, false)
+            .replace(/\r\n?/g, '\n')
+            .slice(0, MAX_DESCRIPTION_LEN);
+        if (description) lines.push(`description: ${escapeDescriptionLines(description)}`);
     }
 
     if (canonicalValarms.length) {
@@ -192,7 +201,7 @@ export function buildAlarmBody(
     alarm_at: string,
     triggerDesc: string
 ): string {
-    const safeEventTitle = sanitizeForMarkdownBlock(eventTitle);
+    const safeEventTitle = escapeMarkdownLinkText(sanitizeForMarkdownBlock(eventTitle));
     // const safeEventTimeStr = sanitizeForMarkdownBlock(eventTimeStr);
     const safeNoteId = isValidJoplinNoteId(eventNoteId) ? eventNoteId : sanitizeForMarkdownBlock(eventNoteId);
     const safeAlarmAt = sanitizeForMarkdownBlock(alarm_at);

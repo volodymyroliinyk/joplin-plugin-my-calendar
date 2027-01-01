@@ -10,15 +10,16 @@ import {
     extractAllAlarmKeysFromBody,
     replaceEventBlockByKey
 } from '../utils/joplinUtils';
-import {syncAlarmsForEvents, ExistingAlarm, AlarmSyncWarning} from './alarmService';
+import {syncAlarmsForEvents, ExistingAlarm, AlarmSyncResult, AlarmSyncWarning} from './alarmService';
 import {buildMyCalBlock} from './noteBuilder';
 import {Joplin} from '../types/joplin.interface';
-import {createNote, getAllNotesPaged, NoteItem, updateNote} from './joplinNoteService';
+import {createNote, getAllNotesPaged, getNoteBody, NoteItem, updateNote} from './joplinNoteService';
 import {getIcsImportAlarmsEnabled} from '../settings/settings';
 import {getErrorText} from '../utils/errorUtils';
 import {createSafeTextReporter} from '../utils/statusNotifier';
 import {dbg, err, warn} from '../utils/logger';
 import {normalizeIcsEvent, normalizeRecurrenceExceptionDate, normalizeTimeZone} from './calendarEventNormalizer';
+import {lastClosingFenceEnd} from '../utils/fencedBlocks';
 import {runWithConcurrency} from '../utils/asyncUtils';
 
 type ExistingEventNote = { id: string; title: string; body: string; parent_id?: string };
@@ -48,7 +49,12 @@ export type InvalidTimezoneWarning = {
     inputIndex: number;
     message: string;
 };
-type PreparedImportWarning = DuplicateFeedEventWarning | InvalidTimezoneWarning;
+export type UidTooLongWarning = {
+    code: 'event_uid_too_long';
+    inputIndex: number;
+    message: string;
+};
+type PreparedImportWarning = DuplicateFeedEventWarning | InvalidTimezoneWarning | UidTooLongWarning;
 type ImportWarning = DuplicateOwnershipWarning | PreparedImportWarning | AlarmSyncWarning;
 type ExistingNoteRow = {
     id: string;
@@ -89,6 +95,31 @@ type ImportIcsOptions = {
     existingNotesFolderId?: string;
 };
 
+/**
+ * Notes with calendar blocks, shared by consecutive imports so that several feeds need one scan.
+ * Writes made by the imports themselves are applied to the rows.
+ */
+export type ImportNotesSnapshot = {
+    rows: ExistingNoteRow[] | null;
+    revision: number;
+};
+
+/**
+ * Assigns each UID to one feed. The same event may appear in several calendars, or one calendar may be
+ * listed with two notebooks. The latest import normally moves the event to its notebook, so the last feed
+ * in the list wins; without an owner, all feeds would move the note back and forth in every cycle.
+ */
+export type FeedOwnership = {
+    /** Position of the feed in the list. */
+    feedIndex: number;
+    ownerByUid: Map<string, number>;
+};
+
+export type ImportContext = {
+    snapshot?: ImportNotesSnapshot;
+    ownership?: FeedOwnership;
+};
+
 type PendingCreate = {
     key: string;
     desiredTitle: string;
@@ -107,6 +138,11 @@ type PreparedImportEvents = {
 };
 
 const CREATE_NOTES_CONCURRENCY = 6;
+export const MAX_IMPORT_TEXT_LENGTH = 20 * 1024 * 1024;
+// Each event becomes a synced note, so an accidental huge feed is hard to undo.
+export const MAX_IMPORT_EVENTS = 20_000;
+// Real feeds use well under 300 characters. Truncating would break event identity, so skip instead.
+const MAX_UID_LENGTH = 1024;
 
 function pushUniqueExdate(target: IcsEvent | undefined, exdate: string | undefined): void {
     if (!target || !exdate) return;
@@ -133,6 +169,14 @@ function prepareImportedEvents(eventsRaw: IcsEvent[]): PreparedImportEvents {
     const warnings: PreparedImportWarning[] = [];
     const normalized: Array<{ event: IcsEvent; inputIndex: number }> = [];
     eventsRaw.forEach((input, inputIndex) => {
+        if (String(input.uid || '').trim().length > MAX_UID_LENGTH) {
+            warnings.push({
+                code: 'event_uid_too_long',
+                inputIndex,
+                message: `Skipped VEVENT ${inputIndex + 1}: UID is longer than ${MAX_UID_LENGTH} characters`,
+            });
+            return;
+        }
         const rawTimezone = String(input.tz || '').trim();
         const timezone = normalizeTimeZone(rawTimezone);
         if (rawTimezone && !timezone) {
@@ -229,7 +273,8 @@ function addExdateToEventBlockByKey(
     const re =
         /(^|\r?\n)([ \t]*```mycalendar-event[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*```)(?=\r?\n|$)/g;
 
-    return body.replace(re, (fullMatch, prefixNL, wholeBlock) => {
+    const fencedEnd = lastClosingFenceEnd(body);
+    return body.slice(0, fencedEnd).replace(re, (fullMatch, prefixNL, wholeBlock) => {
         const innerM = wholeBlock.match(/^[ \t]*```mycalendar-event[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/);
         const inner = innerM?.[1] ?? '';
         const meta = parseUidAndRecurrence(inner);
@@ -244,7 +289,7 @@ function addExdateToEventBlockByKey(
 
         const updatedBlock = wholeBlock.replace(/\r?\n[ \t]*```$/, `\nexdate: ${normalizedExdate}\n\`\`\``);
         return `${prefixNL}${updatedBlock}`;
-    });
+    }) + body.slice(fencedEnd);
 }
 
 function indexExistingNotes(allNotes: ExistingNoteRow[]): {
@@ -312,6 +357,20 @@ function publishCommittedNoteState(
     }
 }
 
+/**
+ * Applies a block edit to the note text as it is now. A large import runs for minutes after the
+ * initial scan, and writing back the scanned text would silently drop anything typed since then.
+ */
+async function applyToLatestBody(
+    joplin: Joplin,
+    noteId: string,
+    scannedBody: string,
+    edit: (body: string) => string,
+): Promise<string> {
+    const latestBody = await getNoteBody(joplin, noteId);
+    return edit(latestBody ?? scannedBody);
+}
+
 function compareExistingNotesForOwnership(a: ExistingNoteRow, b: ExistingNoteRow): number {
     const byId = String(a.id || '').localeCompare(String(b.id || ''));
     if (byId !== 0) return byId;
@@ -353,8 +412,78 @@ function applyImportColors(
     return key;
 }
 
-export async function importIcsIntoNotes(
-    joplin: Joplin,
+export function createImportNotesSnapshot(): ImportNotesSnapshot {
+    return {rows: null, revision: 0};
+}
+
+// Changes with every import, so a snapshot notices imports that did not go through it.
+let importRevision = 0;
+
+async function loadExistingNotes(joplin: Joplin): Promise<ExistingNoteRow[]> {
+    const fields = ['id', 'title', 'body', 'parent_id', 'todo_due', 'todo_completed', 'is_todo'];
+    const notes: ExistingNoteRow[] = await getAllNotesPaged(joplin, fields);
+    return notes.filter((note) => typeof note.body === 'string' && note.body.includes('```mycalendar-'));
+}
+
+/** Wraps the data API so that successful note writes are mirrored in the given rows. */
+function trackNoteWrites(joplin: Joplin, rows: ExistingNoteRow[]): Joplin {
+    const isNote = (path: string[]) => path[0] === 'notes' && path.length === 2;
+    return {
+        settings: joplin.settings,
+        data: {
+            get: (path: string[], query?: unknown) => joplin.data.get(path, query),
+            post: async (path: string[], query: unknown, body: unknown) => {
+                const created = await joplin.data.post(path, query, body);
+                if (path[0] === 'notes' && path.length === 1 && created?.id) {
+                    rows.push({...(body as Partial<ExistingNoteRow>), id: created.id});
+                }
+                return created;
+            },
+            put: async (path: string[], query: unknown, body: unknown) => {
+                const result = await joplin.data.put(path, query, body);
+                const row = isNote(path) ? rows.find((candidate) => candidate.id === path[1]) : undefined;
+                if (row) Object.assign(row, body);
+                return result;
+            },
+            delete: async (path: string[]) => {
+                await joplin.data.delete(path);
+                const index = isNote(path) ? rows.findIndex((candidate) => candidate.id === path[1]) : -1;
+                if (index >= 0) rows.splice(index, 1);
+            },
+        },
+    } as unknown as Joplin;
+}
+
+function isOwnedByAnotherFeed(ownership: FeedOwnership | undefined, uid: string): boolean {
+    const owner = ownership?.ownerByUid.get(uid);
+    return owner !== undefined && owner !== ownership?.feedIndex;
+}
+
+/** Claims UIDs that are free or owned by an earlier feed, and releases the ones this feed no longer contains. */
+function updateFeedOwnership({feedIndex, ownerByUid}: FeedOwnership, events: IcsEvent[]): void {
+    const uids = new Set(events.map((ev) => (ev.uid || '').trim()).filter(Boolean));
+    for (const [uid, owner] of ownerByUid) {
+        if (owner === feedIndex && !uids.has(uid)) ownerByUid.delete(uid);
+    }
+    for (const uid of uids) {
+        if ((ownerByUid.get(uid) ?? -1) < feedIndex) ownerByUid.set(uid, feedIndex);
+    }
+}
+
+let importQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Imports ICS data into notes. Calls run strictly one after another: a manual and a scheduled import
+ * running together would both miss each other's new notes and create duplicates.
+ */
+export function importIcsIntoNotes(...args: Parameters<typeof runIcsImport>): Promise<ImportIcsResult> {
+    const run = importQueue.then(() => runIcsImport(...args));
+    importQueue = run.catch(() => undefined);
+    return run;
+}
+
+async function runIcsImport(
+    joplinApi: Joplin,
     ics: string,
     onStatus?: (text: string) => Promise<void>,
     targetFolderId?: string,
@@ -362,6 +491,7 @@ export async function importIcsIntoNotes(
     fallbackColor?: string,
     importAlarmRangeDays?: number,
     existingNotesFolderId?: string,
+    context: ImportContext = {},
 ): Promise<ImportIcsResult> {
     const say = createSafeTextReporter(onStatus);
     const options = buildImportOptions(
@@ -376,7 +506,11 @@ export async function importIcsIntoNotes(
         fallbackColor: options.fallbackColor,
     };
 
+    if (ics.length > MAX_IMPORT_TEXT_LENGTH) throw new Error('ICS data is too large (maximum 20 MB)');
     const eventsRaw = parseImportText(ics);
+    if (eventsRaw.length > MAX_IMPORT_EVENTS) {
+        throw new Error(`ICS data contains ${eventsRaw.length} events; the maximum is ${MAX_IMPORT_EVENTS}`);
+    }
     const {
         events,
         cancelledExceptions,
@@ -385,9 +519,17 @@ export async function importIcsIntoNotes(
     } = prepareImportedEvents(eventsRaw);
     await say(`Parsed ${events.length} VEVENT(s)`);
 
-    const noteFields = ['id', 'title', 'body', 'parent_id', 'todo_due', 'todo_completed', 'is_todo'];
-    const allNotes = await getAllNotesPaged(joplin, noteFields);
+    const {snapshot, ownership} = context;
+    const allNotes = snapshot?.rows && snapshot.revision === importRevision
+        ? snapshot.rows
+        : await loadExistingNotes(joplinApi);
     allNotes.sort(compareExistingNotesForOwnership);
+    importRevision++;
+    if (snapshot) {
+        snapshot.rows = allNotes;
+        snapshot.revision = importRevision;
+    }
+    const joplin = snapshot ? trackNoteWrites(joplinApi, allNotes) : joplinApi;
 
     const {
         existingByKey: existing,
@@ -406,19 +548,27 @@ export async function importIcsIntoNotes(
         );
     }
 
-    let alarmsEnabled = false;
+    // Undefined means the setting is unknown. Disabled alarms are deleted, so never assume "disabled".
+    let alarmsEnabled: boolean | undefined;
     try {
         alarmsEnabled = await getIcsImportAlarmsEnabled(joplin);
     } catch (e) {
         issues++;
-        warn('icsImportService', `Failed to read alarms setting; defaulting to disabled. ${getErrorText(e)}`);
+        warn('icsImportService', `Failed to read alarms setting; reminders are left unchanged. ${getErrorText(e)}`);
     }
 
     let added = 0, updated = 0, skipped = 0, errors = 0;
     const importedEventNotes: ImportedEventNotes = {};
     const pendingCreates: PendingCreate[] = [];
 
+    if (ownership) updateFeedOwnership(ownership, events);
+
     for (const cancellation of cancelledExceptions) {
+        if (isOwnedByAnotherFeed(ownership, cancellation.uid)) {
+            skipped++;
+            continue;
+        }
+
         if (masterUidsInImport.has(cancellation.uid)) {
             continue;
         }
@@ -431,18 +581,15 @@ export async function importIcsIntoNotes(
         }
 
         try {
-            const newBody = addExdateToEventBlockByKey(
-                existingMaster.body,
-                cancellation.uid,
-                undefined,
-                cancellation.exdate,
-            );
+            const addExdate = (body: string) =>
+                addExdateToEventBlockByKey(body, cancellation.uid, undefined, cancellation.exdate);
 
-            if (newBody === existingMaster.body) {
+            if (addExdate(existingMaster.body) === existingMaster.body) {
                 skipped++;
                 continue;
             }
 
+            const newBody = await applyToLatestBody(joplin, existingMaster.id, existingMaster.body, addExdate);
             await updateNote(joplin, existingMaster.id, {body: newBody});
             publishCommittedNoteState(existing, noteIdToKeys, existingMaster.id, {body: newBody});
             updated++;
@@ -460,10 +607,15 @@ export async function importIcsIntoNotes(
             continue;
         }
 
+        if (isOwnedByAnotherFeed(ownership, uid)) {
+            skipped++;
+            continue;
+        }
+
         const rid = (ev.recurrence_id || '').trim();
         const key = applyImportColors(ev, existing, colorPolicy);
 
-        if (!alarmsEnabled) {
+        if (alarmsEnabled === false) {
             ev.valarms = [];
         }
 
@@ -477,15 +629,15 @@ export async function importIcsIntoNotes(
                 // because multiple sequential updates to the same note might have occurred
                 const currentBody = existing[key].body;
 
-                const newBody = replaceEventBlockByKey(currentBody, uid, rid, block);
+                const replaceBlock = (body: string) => replaceEventBlockByKey(body, uid, rid, block);
 
                 const patch: Partial<Pick<NoteItem, 'body' | 'title' | 'parent_id'>> = {};
-                const bodyChanged = newBody !== currentBody;
+                const bodyChanged = replaceBlock(currentBody) !== currentBody;
                 const titleChanged = desiredTitle !== title;
                 const parentChanged = !!options.targetFolderId && parent_id !== options.targetFolderId;
 
                 if (bodyChanged) {
-                    patch.body = newBody;
+                    patch.body = await applyToLatestBody(joplin, id, currentBody, replaceBlock);
                 }
 
                 if (titleChanged) {
@@ -536,12 +688,14 @@ export async function importIcsIntoNotes(
         }
     });
 
-    const alarmRes = await syncAlarmsForEvents(
-        joplin, events, importedEventNotes, existingAlarms, options.targetFolderId, onStatus, {
-            alarmRangeDays: options.importAlarmRangeDays,
-            alarmsEnabled
-        }
-    );
+    const alarmRes: AlarmSyncResult = alarmsEnabled === undefined
+        ? {alarmsCreated: 0, alarmsDeleted: 0, alarmsUpdated: 0, issues: 0, warnings: []}
+        : await syncAlarmsForEvents(
+            joplin, events, importedEventNotes, existingAlarms, options.targetFolderId, onStatus, {
+                alarmRangeDays: options.importAlarmRangeDays,
+                alarmsEnabled
+            }
+        );
 
     return {
         added,

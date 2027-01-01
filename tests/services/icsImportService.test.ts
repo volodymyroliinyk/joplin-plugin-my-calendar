@@ -19,7 +19,7 @@
 //
 // Recommendation: run with TZ=UTC (you already have it in scripts).
 
-import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
+import {createImportNotesSnapshot, importIcsIntoNotes, MAX_IMPORT_EVENTS, MAX_IMPORT_TEXT_LENGTH} from '../../src/main/services/icsImportService';
 import * as settings from '../../src/main/settings/settings';
 
 // Mock settings to control getIcsImportAlarmsEnabled
@@ -1641,6 +1641,130 @@ describe('icsImportService.importIcsIntoNotes', () => {
         expect(result.warnings).toBeUndefined();
     });
 
+    test('repeated import of an event whose description contains "UID:" does not create duplicates', async () => {
+        const ics = [
+            'BEGIN:VEVENT', 'UID:u1', 'SUMMARY:Real', 'DTSTART:20260110T100000Z',
+            'DESCRIPTION:Invite\\nUID: other\\nTitle: Fake', 'END:VEVENT',
+        ].join('\n');
+        const first = mkJoplin({
+            get: jest.fn().mockResolvedValue({items: [], has_more: false}),
+            post: jest.fn().mockResolvedValue({id: 'n1'}),
+        });
+        await importIcsIntoNotes(first as any, ics);
+        const created = first.data.post.mock.calls[0][2];
+
+        const second = mkJoplin({
+            get: jest.fn().mockResolvedValue({items: [{id: 'n1', ...created}], has_more: false}),
+        });
+        const result = await importIcsIntoNotes(second as any, ics);
+
+        expect(second.data.post).not.toHaveBeenCalled();
+        expect(result).toMatchObject({added: 0, updated: 0, skipped: 1});
+    });
+
+    test('skips an event with an absurdly long UID and reports it', async () => {
+        const joplin = mkJoplin({get: jest.fn().mockResolvedValue({items: [], has_more: false})});
+        const ics = ['BEGIN:VEVENT', `UID:${'x'.repeat(1025)}`, 'DTSTART:20260110T100000Z', 'END:VEVENT'].join('\n');
+
+        const result = await importIcsIntoNotes(joplin as any, ics);
+
+        expect(joplin.data.post).not.toHaveBeenCalled();
+        expect(result.warnings).toEqual([expect.objectContaining({code: 'event_uid_too_long', inputIndex: 0})]);
+    });
+
+    test('rejects oversized input before reading or writing any note', async () => {
+        const joplin = mkJoplin();
+        const tooManyEvents = 'BEGIN:VEVENT\nUID:a\nEND:VEVENT\n'.repeat(MAX_IMPORT_EVENTS + 1);
+
+        await expect(importIcsIntoNotes(joplin as any, tooManyEvents)).rejects.toThrow('the maximum is 20000');
+        await expect(importIcsIntoNotes(joplin as any, ' '.repeat(MAX_IMPORT_TEXT_LENGTH + 1))).rejects.toThrow('too large');
+
+        expect(joplin.data.get).not.toHaveBeenCalled();
+        expect(joplin.data.post).not.toHaveBeenCalled();
+    });
+
+    test('concurrent imports of the same event create one note, and a failed import does not block the next', async () => {
+        const notes: any[] = [];
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+        const joplin = mkJoplin({
+            get: jest.fn().mockImplementation(async () => {
+                await tick();
+                return {items: [...notes], has_more: false};
+            }),
+            post: jest.fn().mockImplementation(async (_path, _query, body) => {
+                await tick();
+                const note = {id: `n${notes.length + 1}`, ...body};
+                notes.push(note);
+                return note;
+            }),
+        });
+        const ics = 'BEGIN:VEVENT\nUID:u1\nSUMMARY:Same\nDTSTART:20260110T100000Z\nEND:VEVENT';
+
+        const results = await Promise.allSettled([
+            importIcsIntoNotes(joplin as any, ' '.repeat(MAX_IMPORT_TEXT_LENGTH + 1)),
+            importIcsIntoNotes(joplin as any, ics),
+            importIcsIntoNotes(joplin as any, ics),
+        ]);
+
+        expect(results.map((result) => result.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
+        expect(notes).toHaveLength(1);
+    });
+
+    test('text added to a note after the scan is kept when its event block is updated', async () => {
+        const scanned = block('title: Old\nstart: 2026-01-10 10:00:00+00:00\n\nuid: u1');
+        const joplin = mkJoplin({
+            get: jest.fn().mockImplementation(async (path: string[]) => path.length === 2
+                ? {id: 'n1', body: `${scanned}\n\nTyped during the import`}
+                : {items: [{id: 'n1', title: 'Old', body: scanned}], has_more: false}),
+        });
+
+        await importIcsIntoNotes(joplin as any, 'BEGIN:VEVENT\nUID:u1\nSUMMARY:New\nDTSTART:20260110T100000Z\nEND:VEVENT');
+
+        const patch = joplin.data.put.mock.calls[0][2];
+        expect(patch.body).toContain('title: New');
+        expect(patch.body).toContain('Typed during the import');
+    });
+
+    describe('shared notes snapshot', () => {
+        const ics = (title: string, uid = 'u1') =>
+            `BEGIN:VEVENT\nUID:${uid}\nSUMMARY:${title}\nDTSTART:20260110T100000Z\nEND:VEVENT`;
+        const setup = () => {
+            const joplin = mkJoplin({
+                get: jest.fn().mockResolvedValue({items: [], has_more: false}),
+                post: jest.fn().mockResolvedValue({id: 'n1'}),
+            });
+            const snapshot = createImportNotesSnapshot();
+            const run = (text: string, shared = true) => importIcsIntoNotes(
+                joplin as any, text, undefined, 'f', true, undefined, undefined, undefined, shared ? {snapshot} : undefined,
+            );
+            const scans = () => joplin.data.get.mock.calls.filter(([path]) => path.length === 1).length;
+            return {joplin, run, scans};
+        };
+
+        test('later feeds reuse the scan and see notes written by earlier feeds', async () => {
+            const {joplin, run, scans} = setup();
+
+            await run(ics('First'));
+            const updated = await run(ics('Second'));
+            const unchanged = await run(ics('Second'));
+
+            expect(scans()).toBe(1);
+            expect(joplin.data.post).toHaveBeenCalledTimes(1);
+            expect(updated).toMatchObject({added: 0, updated: 1});
+            expect(unchanged).toMatchObject({updated: 0, skipped: 1});
+        });
+
+        test('is rescanned after an import that did not use it', async () => {
+            const {run, scans} = setup();
+
+            await run(ics('First'));
+            await run(ics('Manual', 'u2'), false);
+            await run(ics('First'));
+
+            expect(scans()).toBe(3);
+        });
+    });
+
     test('0 VEVENT(s): still scans existing notes, but produces no writes and returns all zeros', async () => {
         const ics = [
             'BEGIN:VCALENDAR',
@@ -2163,7 +2287,7 @@ describe('icsImportService.importIcsIntoNotes', () => {
     });
 
 
-    test('if getIcsImportAlarmsEnabled throws, defaults to disabled', async () => {
+    test('if getIcsImportAlarmsEnabled throws, creates no alarms', async () => {
         (settings.getIcsImportAlarmsEnabled as jest.Mock).mockRejectedValue(new Error('boom'));
         const onStatus = jest.fn();
 
@@ -2204,6 +2328,24 @@ describe('icsImportService.importIcsIntoNotes', () => {
         jest.useRealTimers();
     });
 
+
+    test('if getIcsImportAlarmsEnabled throws, existing alarm notes are not deleted', async () => {
+        (settings.getIcsImportAlarmsEnabled as jest.Mock).mockRejectedValue(new Error('boom'));
+        const joplin = mkJoplin({
+            get: jest.fn().mockResolvedValue({
+                items: [
+                    {id: 'event', title: 'Event', body: block('title: Event\nstart: 2025-01-15 10:00:00+00:00\n\nuid: u1')},
+                    {id: 'alarm', title: 'A', body: '```mycalendar-alarm\nuid: u1\nrecurrence_id: \n```', is_todo: 1, todo_due: 1},
+                ],
+                has_more: false,
+            }),
+        });
+
+        const res = await importIcsIntoNotes(joplin as any, 'BEGIN:VEVENT\nUID:u1\nSUMMARY:Event\nDTSTART:20250115T100000Z\nEND:VEVENT');
+
+        expect(joplin.data.delete).not.toHaveBeenCalled();
+        expect(res).toMatchObject({alarmsDeleted: 0, issues: 1});
+    });
 
     test('VALARM is included in event block only if alarms settings are enabled', async () => {
         const ics = [

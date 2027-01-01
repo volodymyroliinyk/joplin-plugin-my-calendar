@@ -378,6 +378,20 @@ select::-webkit-scrollbar-thumb:hover,
     font-size: var(--mc-count-font);
 }
 
+/* A day without events reserves the space of the counter, so the grid does not change its height between months. */
+.mc-cell {
+    --mc-count-padding: 3px 4px;
+}
+
+.mc-cell:not(.mc-has-events)::after {
+    content: "0";
+    display: block;
+    visibility: hidden;
+    box-sizing: border-box;
+    line-height: 14px;
+    padding: var(--mc-count-padding);
+}
+
 /* Optional: keep borders visually consistent at tiny widths */
 #mc-grid {
     border-radius: var(--mc-radius);
@@ -432,9 +446,30 @@ select::-webkit-scrollbar-thumb:hover,
     opacity: 0.6;
 }
 
-.mc-today {
-    outline: 2px solid var(--joplin-color);
+/* The browser draws the calendar icon and the date popup, and assumes a light page by default. */
+.mc-dark-theme input[type="date"] {
+    color-scheme: dark;
+}
+
+/* Inside the element, because the grid and the day list cut off everything outside of them. */
+.mc-cell:focus-visible,
+.mc-event:focus-visible,
+.mc-picker-month:focus-visible,
+.mc-picker-button:focus-visible,
+.mc-calendar-nav-btn:focus-visible {
+    outline: 2px solid var(--joplin-url-color, currentColor);
     outline-offset: -2px;
+}
+
+/* Today is a filled day number; the frame is only for the selected day. */
+.mc-today .mc-daynum {
+    width: fit-content;
+    padding: 0 5px;
+    border-radius: 3px;
+    opacity: 1;
+    font-weight: 700;
+    color: var(--joplin-background-color);
+    background: var(--joplin-color);
 }
 
 .mc-selected {
@@ -585,7 +620,7 @@ select::-webkit-scrollbar-thumb:hover,
     align-items: center;
     justify-content: center;
     line-height: 14px;
-    padding: 3px 4px;
+    padding: var(--mc-count-padding);
     box-sizing: border-box;
     border-radius: 3px;
     background: var(--mc-count-bg);
@@ -596,8 +631,8 @@ select::-webkit-scrollbar-thumb:hover,
 
 /* Desktop-only nudge: font metrics can make the digit look slightly top-shifted */
 @media (pointer: fine) and (hover: hover) {
-    .mc-count {
-        padding: 3px 4px 2px;
+    .mc-cell {
+        --mc-count-padding: 3px 4px 2px;
     }
 }
 
@@ -1313,7 +1348,9 @@ select::-webkit-scrollbar-thumb:hover,
     margin-top: 8px;
 }
 
-.mc-event-recurrence-details[hidden] {
+.mc-event-recurrence-details[hidden],
+.mc-event-field[hidden],
+.mc-event-weekdays[hidden] {
     display: none;
 }
 
@@ -1490,8 +1527,8 @@ select::-webkit-scrollbar-thumb:hover,
         background: var(--mc-weekend-head-bg);
     }
 
-    .mc-count {
-        padding: 2px 2px;
+    .mc-cell {
+        --mc-count-padding: 2px 2px;
     }
 
     #mc-event-create,

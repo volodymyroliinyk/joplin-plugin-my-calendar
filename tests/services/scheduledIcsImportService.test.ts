@@ -9,6 +9,7 @@ jest.mock('../../src/main/settings/settings', () => ({
 
 jest.mock('../../src/main/services/icsImportService', () => ({
     importIcsIntoNotes: jest.fn(),
+    createImportNotesSnapshot: jest.fn(() => ({rows: null, revision: 0})),
 }));
 
 jest.mock('../../src/main/services/folderService', () => ({
@@ -17,7 +18,7 @@ jest.mock('../../src/main/services/folderService', () => ({
 }));
 
 jest.mock('../../src/main/services/eventsCache', () => ({
-    invalidateAllEventsCache: jest.fn(),
+    markEventsCacheStale: jest.fn(),
 }));
 
 jest.mock('../../src/main/utils/toast', () => ({
@@ -39,9 +40,9 @@ import {
 } from '../../src/main/settings/settings';
 import {getAllFolders, resolveFolderIdByTitle} from '../../src/main/services/folderService';
 import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
-import {invalidateAllEventsCache} from '../../src/main/services/eventsCache';
+import {markEventsCacheStale} from '../../src/main/services/eventsCache';
 import {showToast} from '../../src/main/utils/toast';
-import {dbg, log} from '../../src/main/utils/logger';
+import {dbg, log, warn} from '../../src/main/utils/logger';
 
 describe('scheduledIcsImportService', () => {
     beforeEach(() => {
@@ -84,7 +85,7 @@ describe('scheduledIcsImportService', () => {
 
         expect(downloadIcs).not.toHaveBeenCalled();
         expect(importIcsIntoNotes).not.toHaveBeenCalled();
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
         expect(showToast).not.toHaveBeenCalled();
         expect(onAfterImport).not.toHaveBeenCalled();
 
@@ -99,8 +100,10 @@ describe('scheduledIcsImportService', () => {
             true,
             undefined,
             30,
+            undefined,
+            expect.objectContaining({snapshot: expect.anything()}),
         );
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(showToast).toHaveBeenCalledWith(
             'success',
             'Scheduled ICS import finished for Work: added=1, updated=2, skipped=3, errors=0, alarmsCreated=4, alarmsDeleted=5',
@@ -171,8 +174,10 @@ describe('scheduledIcsImportService', () => {
             {url: 'https://example.com/b.ics', notebookTitle: 'Personal'},
         ]);
         const downloadIcs = jest.fn()
-            .mockRejectedValueOnce(new Error('boom'))
-            .mockResolvedValueOnce('BEGIN:VCALENDAR\nEND:VCALENDAR');
+            .mockImplementation(async (url: string) => {
+                if (url.endsWith('/a.ics')) throw new Error('boom');
+                return 'BEGIN:VCALENDAR\nEND:VCALENDAR';
+            });
 
         const onAfterImport = jest.fn();
         const joplin = {
@@ -183,7 +188,7 @@ describe('scheduledIcsImportService', () => {
         await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
 
         expect(importIcsIntoNotes).toHaveBeenCalledTimes(1);
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(showToast).toHaveBeenCalledWith(
             'error',
             'Scheduled ICS import failed for Work: boom',
@@ -252,6 +257,8 @@ describe('scheduledIcsImportService', () => {
             true,
             '#00ff00',
             30,
+            undefined,
+            expect.objectContaining({snapshot: expect.anything()}),
         );
     });
 
@@ -291,7 +298,7 @@ describe('scheduledIcsImportService', () => {
 
         (showToast as jest.Mock).mockClear();
         (importIcsIntoNotes as jest.Mock).mockClear();
-        (invalidateAllEventsCache as jest.Mock).mockClear();
+        (markEventsCacheStale as jest.Mock).mockClear();
 
         await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
 
@@ -315,7 +322,7 @@ describe('scheduledIcsImportService', () => {
             'Scheduled ICS import finished for Work: added=1, updated=2, skipped=3, errors=0, alarmsCreated=4, alarmsDeleted=5',
             5000,
         );
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(2);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(2);
     });
 
     test('refresh while note import is pending still invalidates cache after it resolves', async () => {
@@ -333,7 +340,7 @@ describe('scheduledIcsImportService', () => {
         await Promise.resolve();
         await Promise.resolve();
         const refreshPromise = controller.refresh();
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
 
         resolveImport({
             added: 1, updated: 0, skipped: 0, errors: 0,
@@ -342,7 +349,7 @@ describe('scheduledIcsImportService', () => {
         await runPromise;
         await refreshPromise;
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1}));
         controller.stop();
     });
@@ -379,7 +386,7 @@ describe('scheduledIcsImportService', () => {
         await refreshPromise;
 
         expect(importIcsIntoNotes).toHaveBeenCalledTimes(2);
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1, updated: 2}));
         controller.stop();
     });
@@ -407,11 +414,11 @@ describe('scheduledIcsImportService', () => {
         });
         await runPromise;
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(onAfterImport).toHaveBeenCalledWith(expect.objectContaining({added: 1}));
     });
 
-    test('masks query params in error toast text when an error message includes the URL', async () => {
+    test('masks the URL in error toast text when an error message includes the URL', async () => {
         const url = 'https://example.com/a.ics?token=secret&user=alice';
         (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([
             {url, notebookTitle: 'Work'},
@@ -426,12 +433,12 @@ describe('scheduledIcsImportService', () => {
 
         expect(showToast).toHaveBeenCalledWith(
             'error',
-            'Scheduled ICS import failed for Work: Failed to fetch https://example.com/a.ics?token=%5Bredacted%5D&user=%5Bredacted%5D',
+            'Scheduled ICS import failed for Work: Failed to fetch https://example.com/[redacted]',
             5000,
         );
     });
 
-    test('masks query params in scheduled import logs', async () => {
+    test('masks URLs in scheduled import logs', async () => {
         (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([
             {url: 'https://example.com/a.ics?token=secret', notebookTitle: 'Work'},
         ]);
@@ -460,11 +467,54 @@ describe('scheduledIcsImportService', () => {
 
         expect(log).toHaveBeenCalledWith(
             'scheduledIcsImport',
-            'Downloading ICS from https://example.com/a.ics?token=%5Bredacted%5D',
+            'Downloading ICS from https://example.com/[redacted]',
         );
         expect(dbg).toHaveBeenCalledWith(
             'scheduledIcsImport',
-            '[https://example.com/a.ics?token=%5Bredacted%5D] Parsed 0 VEVENT(s)',
+            '[https://example.com/[redacted]] Parsed 0 VEVENT(s)',
         );
+    });
+
+    test('never logs a secret that is part of the URL path', async () => {
+        const url = 'https://user:pass@calendar.google.com/calendar/ical/me/private-SECRET/basic.ics';
+        (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([{url, notebookTitle: 'Work'}]);
+        const downloadIcs = jest.fn().mockRejectedValue(new Error(`Failed to fetch ${url}`));
+        const controller = await startScheduledIcsImport(
+            {versionInfo: jest.fn().mockResolvedValue({platform: 'desktop'})} as any, {downloadIcs},
+        );
+
+        await controller.runNow();
+
+        const output = [log, warn, dbg, showToast]
+            .flatMap((fn) => (fn as jest.Mock).mock.calls.flat())
+            .map((arg) => (arg instanceof Error ? arg.message : String(arg)))
+            .join('\n');
+        expect(output).toContain('https://calendar.google.com/[redacted]');
+        expect(output).not.toMatch(/SECRET|pass@/);
+        controller.stop();
+    });
+
+    test('an unchanged cycle shares one snapshot between feeds and keeps the cache and the panel as they are', async () => {
+        (getScheduledIcsImportEntries as jest.Mock).mockResolvedValue([
+            {url: 'https://example.com/a.ics', notebookTitle: 'Work'},
+            {url: 'https://example.com/b.ics', notebookTitle: 'Work'},
+        ]);
+        (importIcsIntoNotes as jest.Mock).mockResolvedValue({
+            added: 0, updated: 0, skipped: 9, errors: 0,
+            alarmsCreated: 0, alarmsDeleted: 0, alarmsUpdated: 0, issues: 0,
+        });
+        const onAfterImport = jest.fn();
+        const controller = await startScheduledIcsImport(
+            {versionInfo: jest.fn().mockResolvedValue({platform: 'desktop'})} as any,
+            {downloadIcs: jest.fn().mockResolvedValue('ICS'), onAfterImport},
+        );
+
+        await controller.runNow();
+
+        const contexts = (importIcsIntoNotes as jest.Mock).mock.calls.map((call) => call[8]);
+        expect(contexts[0].snapshot).toBe(contexts[1].snapshot);
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
+        expect(onAfterImport).not.toHaveBeenCalled();
+        controller.stop();
     });
 });

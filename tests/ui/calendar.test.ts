@@ -113,6 +113,21 @@ describe('src/ui/calendar.js', () => {
         expect(postMessage).toHaveBeenCalledWith({name: 'uiReady'});
     });
 
+    test('init: registers one message handler, so one redraw causes one range request', () => {
+        delete (window as any).__mcBackendReady;
+        delete (window as any).__mcUiReadySent;
+        delete (window as any).__mcOnMessageRegistered;
+        const {postMessage, getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+
+        expect((window as any).__mcMsgHandlers).toHaveLength(1);
+        expect(postMessage.mock.calls.filter((c) => c[0]?.name === 'uiReady')).toHaveLength(1);
+
+        postMessage.mockClear();
+        sendPluginMessage(getOnMessageCb, {name: 'redrawMonth'});
+        expect(postMessage.mock.calls.filter((c) => c[0]?.name === 'requestRangeEvents')).toHaveLength(1);
+    });
+
     test('init: draws grid skeleton with 42 day cells', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
@@ -235,36 +250,225 @@ describe('src/ui/calendar.js', () => {
         expect(items[0].textContent).toContain('Event 1');
     });
 
-    test('showEvents: renders day list for provided dateUtc without touching grid indicators', () => {
+    test('rangeEvents: an event spanning thousands of years marks every visible day', () => {
         const {getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
         sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
 
-
-        const cells = findGridCells();
-        const dayTs = Number(cells[10].dataset.utc);
-
-        // send rangeEvents first so gridEvents are not empty
+        // Walking every day of the event instead of the grid exhausts the heap here.
         sendPluginMessage(getOnMessageCb, {
             name: 'rangeEvents',
-            events: [{
-                id: 'n1',
-                title: 'E',
-                startUtc: dayTs + 1,
-                endUtc: dayTs + 2,
-                tz: 'UTC',
-            }],
+            events: [{id: 'n1', title: 'Typo', startUtc: Date.UTC(1900, 0, 1), endUtc: Date.UTC(9999, 0, 1), tz: 'UTC'}],
         });
 
-        // now show Events (calendar calls renderDay Events(msg.date Utc))
+        expect(findGridCells().filter((cell) => cell.querySelector('.mc-count')?.textContent === '1')).toHaveLength(42);
+    });
+
+    test('refreshEvents: updates counters and the day list in place, without the loader', () => {
+        const {postMessage, getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+        const [first, second] = [findGridCells()[5], findGridCells()[6]];
+        const eventAt = (cell: HTMLElement, title: string) =>
+            ({id: title, title, startUtc: Number(cell.dataset.utc) + 1, endUtc: Number(cell.dataset.utc) + 2, tz: 'UTC'});
+        const send = (...events: unknown[]) => sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events});
+        send(eventAt(first, 'Before sync'));
+        first.click();
+        postMessage.mockClear();
+
+        sendPluginMessage(getOnMessageCb, {name: 'refreshEvents'});
+
+        expect(postMessage.mock.calls.filter((c) => c[0]?.name === 'requestRangeEvents')).toHaveLength(1);
+        expect(findGridCells()[5]).toBe(first);
+        expect(first.querySelector('.mc-count')?.textContent).toBe('1');
+        const listItem = document.querySelector('#mc-events-list .mc-event');
+
+        send(eventAt(first, 'Before sync'));
+        expect(document.querySelector('#mc-events-list .mc-event')).toBe(listItem);
+
+        sendPluginMessage(getOnMessageCb, {name: 'refreshEvents'});
+        send(eventAt(second, 'After sync'));
+        expect(findGridCells()[5]).toBe(first);
+        expect(first.querySelector('.mc-count')).toBeNull();
+        expect(second.querySelector('.mc-count')?.textContent).toBe('1');
+        expect(Array.from(document.querySelectorAll('.mc-has-events'))).toEqual([second]);
+        expect(document.querySelector('#mc-events-list')?.textContent).not.toContain('Before sync');
+    });
+
+    test('day list: an event from another timezone shows local time', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday', timeFormat: '24h'});
+        const hour = (h: number) => Number(findSelectedCell()!.dataset.utc) + h * 60 * 60 * 1000;
+
         sendPluginMessage(getOnMessageCb, {
-            name: 'showEvents',
-            dateUtc: dayTs,
-            events: [{id: 'n1'}],
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'Toronto call', startUtc: hour(17), endUtc: hour(18), tz: 'America/Toronto'}],
         });
 
-        const items = document.querySelectorAll('#mc-events-list .mc-event');
-        expect(items.length).toBe(1);
+        expect(document.querySelector('#mc-events-list .mc-time')?.textContent).toBe('17:00–18:00');
+    });
+
+    test('clicking a day and Today announce the selected day to the event form', () => {
+        installWebviewApi();
+        loadCalendarJsFresh();
+        const selected: unknown[] = [];
+        const listener = (event: Event) => selected.push((event as CustomEvent).detail);
+        document.addEventListener('mycalendar:daySelected', listener);
+        const cell = findGridCells()[20];
+        const toDetail = (d: Date) => ({year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate()});
+
+        cell.click();
+        (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Today') as HTMLElement).click();
+        document.removeEventListener('mycalendar:daySelected', listener);
+
+        expect(selected).toEqual([toDetail(new Date(Number(cell.dataset.utc))), toDetail(new Date())]);
+    });
+
+    test('changing the month selects today or the first day, and an empty month says so', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+        const today = findSelectedCell()!.dataset.utc;
+        const button = (text: string) => Array.from(document.querySelectorAll('button'))
+            .find((b) => b.textContent === text) as HTMLElement;
+        const list = () => document.querySelector('#mc-events-list')?.textContent;
+        const now = new Date();
+        const firstOfNext = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
+
+        button('›').click();
+        expect(findSelectedCell()?.dataset.utc).toBe(String(firstOfNext));
+        sendPluginMessage(getOnMessageCb, {
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'First day', startUtc: firstOfNext + 1, endUtc: firstOfNext + 2}],
+        });
+        expect(list()).toContain('First day');
+
+        button('‹').click();
+        expect(findSelectedCell()?.dataset.utc).toBe(today);
+        sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events: []});
+        expect(list()).toBe('There are no events');
+
+        (document.querySelector('#mc-picker-trigger') as HTMLElement).click();
+        (document.querySelectorAll('.mc-picker-month')[5] as HTMLElement).click();
+        expect(findSelectedCell()?.dataset.utc).toBe(String(new Date(now.getFullYear(), 5, 1).getTime()));
+    });
+
+    test('today stays marked when another day is selected', () => {
+        installWebviewApi();
+        loadCalendarJsFresh();
+        const today = findSelectedCell()!;
+        const other = findGridCells().find((cell) => cell !== today)!;
+
+        other.click();
+
+        expect(findSelectedCell()).toBe(other);
+        expect(document.querySelectorAll('.mc-today')).toHaveLength(1);
+        expect(today.classList.contains('mc-today')).toBe(true);
+    });
+
+    test('day list: "All day" is shown only for days that the event fills', () => {
+        const {getOnMessageCb} = installWebviewApi();
+        loadCalendarJsFresh();
+        sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday', timeFormat: '24h'});
+        const cells = findGridCells().slice(10, 15);
+        const at = (day: number, hours: number, minutes = 0) =>
+            new Date(Number(cells[day].dataset.utc)).setHours(hours, minutes, 0, 0);
+        const labels = (startUtc: number, endUtc?: number) => {
+            sendPluginMessage(getOnMessageCb, {name: 'rangeEvents', events: [{id: 'n1', title: 'E', startUtc, endUtc}]});
+            return cells.map((cell) => {
+                cell.click();
+                return document.querySelector('#mc-events-list .mc-time')?.textContent ?? '';
+            });
+        };
+
+        expect(labels(at(1, 0), at(2, 0) - 1)).toEqual(['', 'All day', '', '', '']);
+        expect(labels(at(1, 0), at(1, 23, 59))).toEqual(['', 'All day', '', '', '']);
+        expect(labels(at(0, 0), at(4, 24) - 1)).toEqual(Array(5).fill('All day'));
+
+        const [before, first, middle, last, after] = labels(at(1, 12), at(3, 15));
+        expect([before, middle, after]).toEqual(['', 'All day', '']);
+        expect(first).toMatch(/^12:00–/);
+        expect(last).toMatch(/–15:00$/);
+
+        expect(labels(at(1, 0), at(1, 23, 45))[1]).toMatch(/–23:45$/);
+        expect(labels(at(1, 0))[1]).not.toBe('All day');
+    });
+
+    describe('keyboard', () => {
+        const press = (key: string) => {
+            const event = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
+            document.activeElement!.dispatchEvent(event);
+            return event;
+        };
+        const selectedDate = () => {
+            const d = new Date(Number(findSelectedCell()!.dataset.utc));
+            return [d.getFullYear(), d.getMonth() + 1, d.getDate()];
+        };
+        const start = (now: string) => {
+            jest.setSystemTime(new Date(now));
+            const api = installWebviewApi();
+            loadCalendarJsFresh();
+            sendPluginMessage(api.getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
+            return api;
+        };
+
+        test('arrows and Page keys move the selected day, also to other months, and keep the focus', () => {
+            start('2026-01-31T12:00:00');
+            expect(findGridCells().filter((cell) => cell.tabIndex === 0)).toEqual([findSelectedCell()]);
+            findSelectedCell()!.focus();
+
+            for (const [key, expected] of [
+                ['ArrowRight', [2026, 2, 1]], ['ArrowLeft', [2026, 1, 31]], ['ArrowUp', [2026, 1, 24]], ['ArrowDown', [2026, 1, 31]],
+                ['PageDown', [2026, 2, 28]], ['PageUp', [2026, 1, 28]], ['ArrowDown', [2026, 2, 4]], ['ArrowDown', [2026, 2, 11]],
+            ] as const) {
+                expect(press(key).defaultPrevented).toBe(true);
+                expect(selectedDate()).toEqual(expected);
+                expect(document.activeElement).toBe(findSelectedCell());
+            }
+            expect(document.querySelector('#mc-picker-trigger')?.textContent).toContain('February');
+            expect(press('Tab').defaultPrevented).toBe(false);
+        });
+
+        test('Enter opens an event, and days announce their events', () => {
+            const {postMessage, getOnMessageCb} = start('2026-01-15T12:00:00');
+            const dayTs = Number(findSelectedCell()!.dataset.utc);
+            sendPluginMessage(getOnMessageCb, {
+                name: 'rangeEvents', events: [{id: 'n1', title: 'Event', startUtc: dayTs + 1, endUtc: dayTs + 2}],
+            });
+            expect(findSelectedCell()?.getAttribute('aria-label')).toMatch(/2026.*events: 1$/);
+
+            (document.querySelector('.mc-event') as HTMLElement).focus();
+            press('Enter');
+
+            expect(postMessage).toHaveBeenCalledWith({name: 'openNote', id: 'n1'});
+        });
+
+        test('the month picker opens, closes with Escape, and selects a month', () => {
+            start('2026-01-15T12:00:00');
+            const trigger = () => document.querySelector('.mc-picker-button') as HTMLElement;
+            trigger().focus();
+
+            press('Enter');
+            expect(trigger().getAttribute('aria-expanded')).toBe('true');
+            press('Escape');
+            expect(document.querySelector('.mc-picker-dropdown')).toBeNull();
+            expect(document.activeElement).toBe(trigger());
+
+            press(' ');
+            (document.querySelectorAll('.mc-picker-month')[5] as HTMLElement).focus();
+            press('Enter');
+            expect(selectedDate()).toEqual([2026, 6, 1]);
+            expect(document.activeElement).toBe(trigger());
+        });
+
+        test('a toolbar button keeps the focus after it redraws the month', () => {
+            start('2026-01-15T12:00:00');
+            const next = () => document.querySelector('button[title="Next month"]') as HTMLElement;
+            next().focus();
+            next().click();
+            expect(document.activeElement).toBe(next());
+        });
     });
 
     test('uiSettings: toggles debug UI visibility (mc-log)', () => {
@@ -296,12 +500,12 @@ describe('src/ui/calendar.js', () => {
         expect(after).toBeGreaterThan(before);
     });
 
-    test('toolbar clear-cache button posts clearEventsCache', () => {
+    test('toolbar refresh button posts clearEventsCache', () => {
         const {getOnMessageCb, postMessage} = installWebviewApi();
         loadCalendarJsFresh();
         sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
 
-        const btn = document.querySelector('#mc-toolbar button[title="Clear events cache"]') as HTMLElement;
+        const btn = document.querySelector('#mc-toolbar button[title="Refresh calendar"]') as HTMLElement;
         expect(btn).toBeTruthy();
         btn.click();
 
@@ -354,31 +558,24 @@ describe('src/ui/calendar.js', () => {
         expect(document.querySelector('#mc-toolbar button[title="Run scheduled ICS import now"]')).toBeNull();
     });
 
-    test('clicking a grid cell posts dateClick and updates selection class', () => {
+    test('clicking a grid cell shows the loaded events of that day without a backend request', () => {
         const {postMessage, getOnMessageCb} = installWebviewApi();
         loadCalendarJsFresh();
         sendPluginMessage(getOnMessageCb, {name: 'uiSettings', weekStart: 'sunday'});
 
+        const target = findGridCells()[5];
+        const dayTs = Number(target.dataset.utc);
+        sendPluginMessage(getOnMessageCb, {
+            name: 'rangeEvents',
+            events: [{id: 'n1', title: 'Clicked day event', startUtc: dayTs + 1, endUtc: dayTs + 2, tz: 'UTC'}],
+        });
+        postMessage.mockClear();
 
-        const cells = findGridCells();
-        const target = cells[5];
+        findGridCells()[5].click();
 
-        target.click();
-
-        // should go dateClick
-        const calls = postMessage.mock.calls.filter(c => c[0]?.name === 'dateClick');
-        expect(calls.length).toBeGreaterThanOrEqual(1);
-
-        const msg = calls[calls.length - 1][0];
-        expect(typeof msg.dateUtc).toBe('number');
-        const clicked = new Date(msg.fromUtc);
-        const nextMidnight = new Date(clicked.getFullYear(), clicked.getMonth(), clicked.getDate() + 1).getTime();
-        expect(msg.toUtc).toBe(nextMidnight);
-
-        // selection moved
-        const sel = findSelectedCell();
-        expect(sel).toBeTruthy();
-        expect(sel!.dataset.utc).toBe(target.dataset.utc);
+        expect(postMessage).not.toHaveBeenCalled();
+        expect(document.querySelector('#mc-events-list .mc-event')?.textContent).toContain('Clicked day event');
+        expect(findSelectedCell()?.dataset.utc).toBe(target.dataset.utc);
     });
 
     test('renderDayEvents: when no events intersect day -> shows "There are no events"', () => {

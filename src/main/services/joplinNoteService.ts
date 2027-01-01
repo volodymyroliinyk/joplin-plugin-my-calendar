@@ -82,6 +82,12 @@ export async function getFolderNotesPaged(
     return getPagedNotes(joplin, ['folders', folderId, 'notes'], fields, options);
 }
 
+/** Reads the current body of a note, or undefined when Joplin returns no text for it. */
+export async function getNoteBody(joplin: JoplinNoteDataClient, id: string): Promise<string | undefined> {
+    const note = await joplin.data.get(['notes', id], {fields: ['id', 'body']}) as Partial<NoteItem> | undefined;
+    return typeof note?.body === 'string' ? note.body : undefined;
+}
+
 export async function createNote(joplin: JoplinNoteDataClient, note: Partial<NoteItem>): Promise<NoteItem> {
     return await joplin.data.post(['notes'], null, note) as NoteItem;
 }

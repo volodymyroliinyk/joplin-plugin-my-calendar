@@ -161,7 +161,7 @@ describe('calendar.js timeline settings', () => {
             },
             {
                 id: 'e-future',
-                title: 'Feature event',
+                title: 'Future event',
                 startUtc: now + 10 * 60 * 1000,
                 endUtc: now + 15 * 60 * 1000,
             },
@@ -174,10 +174,10 @@ describe('calendar.js timeline settings', () => {
         ]);
 
         const headings = Array.from(document.querySelectorAll('.mc-day-events-group-title')).map((el) => el.textContent);
-        expect(headings).toEqual(['Ongoing', 'Feature', 'Past']);
+        expect(headings).toEqual(['Ongoing', 'Future', 'Past']);
 
         expect(document.querySelector('[data-group-list=\"ongoing\"]')?.textContent || '').toContain('Ongoing event');
-        expect(document.querySelector('[data-group-list=\"feature\"]')?.textContent || '').toContain('Feature event');
+        expect(document.querySelector('[data-group-list=\"future\"]')?.textContent || '').toContain('Future event');
         expect(document.querySelector('[data-group-list=\"past\"]')?.textContent || '').toContain('Past event');
 
         expect(document.querySelectorAll('.mc-events-timeline-now-line').length).toBe(1);
@@ -204,12 +204,12 @@ describe('calendar.js timeline settings', () => {
 
         const past = document.querySelector('[data-group-list="past"]');
         const done = document.querySelector('[data-group-list="done"]');
-        const feature = document.querySelector('[data-group-list="feature"]');
+        const future = document.querySelector('[data-group-list="future"]');
         const li = document.querySelector('.mc-event') as HTMLElement | null;
 
         expect(done?.textContent || '').toContain('Completed future todo');
         expect(past?.textContent || '').not.toContain('Completed future todo');
-        expect(feature?.textContent || '').not.toContain('Completed future todo');
+        expect(future?.textContent || '').not.toContain('Completed future todo');
         expect(li?.classList.contains('mc-event-past')).toBe(true);
         expect(li?.querySelector('.mc-completed-icon svg')).toBeTruthy();
         expect(li?.querySelector('.mc-completed-icon')?.getAttribute('aria-label')).toBe('Completed todo');
@@ -272,7 +272,7 @@ describe('calendar.js timeline settings', () => {
             },
         ]);
 
-        expect(document.querySelector('[data-group-list=\"feature\"]')?.textContent || '').toContain('Moving event');
+        expect(document.querySelector('[data-group-list=\"future\"]')?.textContent || '').toContain('Moving event');
         expect(document.querySelector('[data-group-list=\"ongoing\"]')?.textContent || '').not.toContain('Moving event');
 
         // At startUtc the refresh timer should move event to ongoing.
@@ -369,8 +369,8 @@ describe('calendar.js timeline settings', () => {
 
         expect(colorDot).not.toBeNull();
         expect(timelineSeg).not.toBeNull();
-        expect(colorDot?.style.background).toBe('var(--mc-event-color, var(--mc-default-event-color))');
-        expect(timelineSeg?.style.background).toBe('var(--mc-event-color, var(--mc-default-event-color))');
+        expect(colorDot?.style.backgroundColor).toBe('var(--mc-event-color, var(--mc-default-event-color))');
+        expect(timelineSeg?.style.backgroundColor).toBe('var(--mc-event-color, var(--mc-default-event-color))');
     });
 
     test('grouped mode hides empty sections (example: only past events)', () => {
@@ -393,15 +393,15 @@ describe('calendar.js timeline settings', () => {
         ]);
 
         const ongoingSection = document.querySelector('[data-group=\"ongoing\"]') as HTMLElement | null;
-        const featureSection = document.querySelector('[data-group=\"feature\"]') as HTMLElement | null;
+        const futureSection = document.querySelector('[data-group=\"future\"]') as HTMLElement | null;
         const pastSection = document.querySelector('[data-group=\"past\"]') as HTMLElement | null;
 
         expect(ongoingSection).toBeTruthy();
-        expect(featureSection).toBeTruthy();
+        expect(futureSection).toBeTruthy();
         expect(pastSection).toBeTruthy();
 
         expect(ongoingSection?.style.display).toBe('none');
-        expect(featureSection?.style.display).toBe('none');
+        expect(futureSection?.style.display).toBe('none');
         expect(pastSection?.style.display).toBe('');
         expect(document.querySelector('[data-group-list=\"past\"]')?.textContent || '').toContain('Past only');
     });

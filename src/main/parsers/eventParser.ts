@@ -5,6 +5,9 @@
 // Any invalid syntax, date, or timezone MUST NOT break calendar rendering.
 // Invalid events are silently skipped.
 import {normalizeColorIfHex} from '../utils/colorUtils';
+import {getPartsInTzHms} from '../utils/dateUtils';
+import {isEventBlockFieldKey, unescapeDescriptionLine} from '../utils/eventBlockFields';
+import {lastClosingFenceEnd} from '../utils/fencedBlocks';
 import {IcsValarm} from '../types/icsTypes';
 import {
     normalizeMonthDay,
@@ -172,34 +175,8 @@ export function parseDateTimeToUTC(text: string, tz?: string): number | null {
 
     const tzOffsetMs = (utcTs: number, zone: string): number | null => {
         try {
-            const fmt = new Intl.DateTimeFormat('en-US', {
-                timeZone: zone,
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: false,
-            });
-
-            const parts = fmt.formatToParts(new Date(utcTs)).reduce<Record<string, string>>(
-                (a, p) => {
-                    if (p.type !== 'literal') a[p.type] = p.value;
-                    return a;
-                },
-                {}
-            );
-
-            const yy = Number(parts.year);
-            const mm = Number(parts.month) - 1;
-            const dd = Number(parts.day);
-            const h2 = Number(parts.hour);
-            const m2 = Number(parts.minute);
-            const s2 = Number(parts.second);
-
-            const asUtc = Date.UTC(yy, mm, dd, h2, m2, s2);
-            return asUtc - utcTs;
+            const p = getPartsInTzHms(utcTs, zone);
+            return Date.UTC(p.Y, p.M - 1, p.D, p.h, p.m, p.sec) - utcTs;
         } catch {
             return null;
         }
@@ -217,23 +194,8 @@ export function parseDateTimeToUTC(text: string, tz?: string): number | null {
     if (off2 !== off1) utc = wallUtc - off2;
 
     try {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: safeTz,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hourCycle: 'h23',
-        }).formatToParts(new Date(utc)).reduce<Record<string, number>>((acc, part) => {
-            if (part.type !== 'literal') acc[part.type] = Number(part.value);
-            return acc;
-        }, {});
-        if (
-            parts.year !== y || parts.month !== mo || parts.day !== da ||
-            parts.hour !== hh || parts.minute !== mi || parts.second !== ss
-        ) return null;
+        const p = getPartsInTzHms(utc, safeTz);
+        if (p.Y !== y || p.M !== mo || p.D !== da || p.h !== hh || p.m !== mi || p.sec !== ss) return null;
     } catch {
         return null;
     }
@@ -243,6 +205,20 @@ export function parseDateTimeToUTC(text: string, tz?: string): number | null {
 
 function isDateOnlyText(text: string): boolean {
     return /^\d{4}-\d{2}-\d{2}$/.test(text.trim());
+}
+
+const EXPLICIT_OFFSET_RE = /\d{2}:\d{2}\s*(Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Returns the UTC offset written in a date-time ("Z", "+02:00"), if there is one. */
+export function getExplicitOffset(text?: string): string | undefined {
+    return text?.trim().match(EXPLICIT_OFFSET_RE)?.[1];
+}
+
+/** Reads a date-time without its own offset at the given offset. Date-only values start at midnight. */
+export function withDefaultOffset(text: string, offset: string | undefined, dateOnlyTime = '00:00:00'): string {
+    const trimmed = text.trim();
+    if (!trimmed || !offset || getExplicitOffset(trimmed)) return text;
+    return isDateOnlyText(trimmed) ? `${trimmed} ${dateOnlyTime}${offset}` : `${trimmed}${offset}`;
 }
 
 export function parseRepeatUntilToUTC(text: string, tz?: string): number | null {
@@ -295,7 +271,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
     // Defensive: avoid leaking RegExp.lastIndex across calls (EVENT_BLOCK_RE is /g)
     EVENT_BLOCK_RE.lastIndex = 0;
 
-    while ((m = EVENT_BLOCK_RE.exec(body)) !== null) {
+    const text = body.slice(0, lastClosingFenceEnd(body));
+    while ((m = EVENT_BLOCK_RE.exec(text)) !== null) {
         // IMPORTANT: reset per block (do not leak across blocks)
 
         const block = m[1];
@@ -307,7 +284,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
 
         for (const rawLine of lines) {
             const kv = parseKeyVal(rawLine);
-            if (kv) {
+            // Inside a description, unknown keys such as "https:" or "Agenda:" are plain text.
+            if (kv && (!currentKey || isEventBlockFieldKey(kv[0]))) {
                 const [k, v] = kv;
                 if (k === 'exdate') {
                     appendParsedExdate(fields, v);
@@ -321,7 +299,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
             }
             if (currentKey && multilineKeys.has(currentKey)) {
                 const existing = fields[currentKey] ?? '';
-                fields[currentKey] = existing ? `${existing}\n${rawLine}` : rawLine;
+                const line = unescapeDescriptionLine(rawLine);
+                fields[currentKey] = existing ? `${existing}\n${line}` : line;
             }
         }
 
@@ -332,6 +311,8 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
         const startText = fields.start;
         const endText = fields.end;
         const tz = fields.tz?.trim();
+        // Downstream Intl formatters throw on unknown zones, so only a validated IANA name may leave the parser.
+        const safeTz = normalizeTz(tz);
 
         const repeat = parseRepeatFreq(fields.repeat ?? '') ?? 'none';
         const repeatInterval = parseIntSafe(fields.repeat_interval) ?? 1;
@@ -346,16 +327,19 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
         const startUtc = parseDateTimeToUTC(startText, tz);
         if (startUtc == null) continue;
 
+        // Without a timezone, the offset of the start applies to the whole event, not the device timezone.
+        const defaultOffset = safeTz ? undefined : getExplicitOffset(startText);
+
         let endUtc: number | undefined;
         if (endText) {
-            const e = parseDateTimeToUTC(endText, tz);
+            const e = parseDateTimeToUTC(withDefaultOffset(endText, defaultOffset), tz);
             if (e != null) endUtc = e;
         }
 
         // repeat_until parsed AFTER tz is known (order-independent)
         let repeatUntilUtc: number | undefined;
         if (fields.repeat_until) {
-            const u = parseRepeatUntilToUTC(fields.repeat_until, tz);
+            const u = parseRepeatUntilToUTC(withDefaultOffset(fields.repeat_until, defaultOffset, '23:59:59'), tz);
             if (u != null) repeatUntilUtc = u;
         }
 
@@ -372,7 +356,7 @@ export function parseEventsFromBody(noteId: string, titleFallback: string, body:
 
             startUtc,
             endUtc,
-            tz,
+            tz: safeTz,
 
             startText,
             endText,

@@ -12,7 +12,7 @@ import {
     MAX_OCCURRENCES_PER_REQUEST,
 } from '../../src/main/services/occurrenceService';
 import {IcsEvent} from '../../src/main/types/icsTypes';
-import {EventInput} from '../../src/main/parsers/eventParser';
+import {EventInput, parseEventsFromBody} from '../../src/main/parsers/eventParser';
 
 function isoLocal(d: Date): string {
     // for debugging/readability in asserts
@@ -378,5 +378,139 @@ describe('occurrenceService.expandOccurrences', () => {
             expect.stringContaining('Recurrence expansion truncated by per-request occurrence limit'),
             expect.objectContaining({limit: MAX_OCCURRENCES_PER_REQUEST}),
         );
+    });
+});
+
+describe('occurrenceService.expandAllInRange isolation', () => {
+    const from = Date.UTC(2026, 0, 1);
+    const to = Date.UTC(2026, 1, 1);
+    const block = (...lines: string[]) => ['```mycalendar-event', ...lines, '```'].join('\n');
+
+    test.each(['Kyiv', 'Eastern Standard Time'])('recurring event with tz "%s" and explicit offset stays usable', (tz) => {
+        const events = parseEventsFromBody('n1', '', block(
+            'title: Weekly', 'start: 2026-01-05 10:00:00+00:00', `tz: ${tz}`, 'repeat: weekly',
+        ));
+
+        expect(expandAllInRange(events, from, to)).toHaveLength(4);
+    });
+
+    test('an event that cannot be expanded does not hide the others', () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const [good] = parseEventsFromBody('good', '', block('title: Good', 'start: 2026-01-10 10:00:00+00:00'));
+        const broken = {...good, id: 'broken', tz: 'Not/AZone', repeat: 'daily' as const};
+
+        const result = expandAllInRange([broken, good], from, to);
+
+        expect(result.map((event) => event.id)).toEqual(['good']);
+    });
+});
+
+describe('occurrenceService formatter reuse', () => {
+    test('parsing and expanding many recurring events constructs only a few Intl formatters', () => {
+        const spy = jest.spyOn(Intl, 'DateTimeFormat');
+        const body = Array.from({length: 200}, (_, i) => [
+            '```mycalendar-event', `title: e${i}`, 'start: 2026-01-05 10:00:00', 'tz: Europe/Lisbon', 'repeat: weekly',
+            'exdate: 2026-01-12 10:00:00', '```',
+        ].join('\n')).join('\n');
+
+        const events = parseEventsFromBody('n1', '', body);
+        const from = Date.UTC(2026, 0, 1);
+        const first = expandAllInRange(events, from, Date.UTC(2026, 1, 1));
+        const second = expandAllInRange(events, from, Date.UTC(2026, 1, 1));
+
+        expect(first).toHaveLength(200 * 3);
+        expect(second).toEqual(first);
+        expect(spy.mock.calls.length).toBeLessThan(10);
+        spy.mockRestore();
+    });
+});
+
+describe.each(['UTC', 'Europe/Kyiv', 'America/New_York', 'Asia/Kolkata'])('explicit offset without tz on a device in %s', (deviceTz) => {
+    const from = Date.UTC(2026, 0, 1);
+    const to = Date.UTC(2026, 1, 1);
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+
+    beforeEach(() => {
+        // Without an explicit timeZone, Intl reports the timezone of the device.
+        jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(((locale?: string, options?: Intl.DateTimeFormatOptions) =>
+            new RealDateTimeFormat(locale, {...options, timeZone: options?.timeZone ?? deviceTz})) as never);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    const shownInCalendar = (event: Record<string, string | string[]>, rangeFrom = from, rangeTo = to) => {
+        const lines = Object.entries(event).flatMap(([key, value]) =>
+            Array.isArray(value) ? value.map((item) => `exdate: ${item}`) : [`${key}: ${value}`]);
+        const events = parseEventsFromBody('n1', '', ['```mycalendar-event', 'title: T', ...lines, '```'].join('\n'));
+        return expandAllInRange(events, rangeFrom, rangeTo).map((o) => new Date(o.startUtc).toISOString().slice(0, 16));
+    };
+    const usedForAlarms = (event: Record<string, string | string[]>) =>
+        expandOccurrences({title: 'T', uid: 'u', ...event} as never, new Date(from), new Date(to))
+            .map((o) => o.start.toISOString().slice(0, 16));
+
+    test.each([
+        ['weekly in UTC', {start: '2026-01-05 10:00:00+00:00', repeat: 'weekly'},
+            ['2026-01-05T10:00', '2026-01-12T10:00', '2026-01-19T10:00', '2026-01-26T10:00']],
+        ['Z suffix', {start: '2026-01-05T10:00:00Z', repeat: 'weekly', repeat_until: '2026-01-12 10:00:00+00:00'},
+            ['2026-01-05T10:00', '2026-01-12T10:00']],
+        ['non-zero offset', {start: '2026-01-05 10:00+02:00', repeat: 'weekly', repeat_until: '2026-01-12'},
+            ['2026-01-05T08:00', '2026-01-12T08:00']],
+        ['weekday belongs to the written date', {start: '2026-01-05 01:00+05:30', repeat: 'weekly', byweekday: 'MO', repeat_until: '2026-01-12'},
+            ['2026-01-04T19:30', '2026-01-11T19:30']],
+        ['daily with excluded dates', {
+            start: '2026-01-05 23:30-03:00', repeat: 'daily', repeat_until: '2026-01-08',
+            exdates: ['2026-01-06 23:30-03:00', '2026-01-07 23:30'],
+        }, ['2026-01-06T02:30', '2026-01-09T02:30']],
+        ['monthly', {start: '2026-01-31 23:00-05:00', repeat: 'monthly'}, []],
+        ['yearly', {start: '2025-01-05 10:00+00:00', repeat: 'yearly'}, ['2026-01-05T10:00']],
+        ['offset that differs from tz', {start: '2026-01-05 10:00+00:00', tz: 'Europe/Kyiv', repeat: 'weekly', repeat_until: '2026-01-12'},
+            ['2026-01-05T10:00', '2026-01-12T10:00']],
+    ])('%s: the calendar and the alarms use the same moment', (_name, event, expected) => {
+        expect(shownInCalendar(event as never)).toEqual(expected);
+        expect(usedForAlarms(event as never)).toEqual(expected);
+    });
+
+    test('keeps the offset in summer, so the moment does not follow daylight saving time', () => {
+        expect(shownInCalendar({start: '2026-01-05 10:00+02:00', repeat: 'weekly'}, Date.UTC(2026, 6, 1), Date.UTC(2026, 6, 8)))
+            .toEqual(['2026-07-06T08:00']);
+    });
+
+    test('an end without an offset uses the offset of the start', () => {
+        const [event] = parseEventsFromBody('n1', '', '```mycalendar-event\nstart: 2026-01-05 10:00+02:00\nend: 2026-01-05 11:00\n```');
+        expect(event.endUtc).toBe(Date.UTC(2026, 0, 5, 9));
+    });
+});
+
+describe('occurrences before the event start', () => {
+    const starts = (...lines: string[]) => expandAllInRange(
+        parseEventsFromBody('n1', '', ['```mycalendar-event', 'title: T', ...lines, '```'].join('\n')),
+        Date.UTC(2027, 0, 1),
+        Date.UTC(2027, 1, 28),
+    ).map((o) => new Date(o.startUtc).toISOString().slice(0, 10));
+
+    test('weekly: earlier weekdays of the first week are skipped, also when repeating every two weeks', () => {
+        expect(starts('start: 2027-01-06 08:00', 'tz: Europe/Kyiv', 'repeat: weekly', 'byweekday: MO,WE', 'repeat_until: 2027-01-13'))
+            .toEqual(['2027-01-06', '2027-01-11', '2027-01-13']);
+        expect(starts('start: 2027-01-06 08:00+00:00', 'repeat: weekly', 'repeat_interval: 2', 'byweekday: MO,WE', 'repeat_until: 2027-01-20'))
+            .toEqual(['2027-01-06', '2027-01-18', '2027-01-20']);
+    });
+
+    test('monthly: an earlier day of the first month is skipped', () => {
+        expect(starts('start: 2027-01-10 08:00', 'tz: UTC', 'repeat: monthly', 'bymonthday: 5')).toEqual(['2027-02-05']);
+    });
+
+    test('alarms skip them too', () => {
+        const occurrences = expandOccurrences(
+            {uid: 'u', title: 'T', start: '2027-01-06 08:00:00+00:00', repeat: 'weekly', byweekday: 'MO,WE'},
+            new Date(Date.UTC(2027, 0, 1)),
+            new Date(Date.UTC(2027, 0, 12)),
+        );
+        expect(occurrences.map((o) => o.start.toISOString().slice(0, 10))).toEqual(['2027-01-06', '2027-01-11']);
+    });
+
+    test('a start in the repeated hour of a daylight saving change is kept', () => {
+        const [event] = parseEventsFromBody('n1', '',
+            '```mycalendar-event\nstart: 2026-10-25 03:30+02:00\ntz: Europe/Kyiv\nrepeat: weekly\n```');
+        const result = expandAllInRange([event], Date.UTC(2026, 9, 25), Date.UTC(2026, 10, 2));
+        expect(result).toHaveLength(2);
     });
 });

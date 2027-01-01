@@ -386,6 +386,20 @@ describe('src/ui/icsImport.js', () => {
         expectConsoleLogContains(logSpy, 'No file selected.');
     });
 
+    test('Import button: refuses a file above the size limit', () => {
+        setupDom(true);
+        const {postMessage, getOnMessageCb} = installWebviewApi() as any;
+        loadIcsImportFresh();
+        getOnMessageCb()({name: 'folders', folders: [{id: 'f1', title: 'Work', depth: 0}]});
+        const input = document.querySelector('#ics-file') as HTMLInputElement;
+        Object.defineProperty(input, 'files', {value: [{name: 'big.ics', size: 20 * 1024 * 1024 + 1}]});
+
+        (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Import') as HTMLElement).click();
+
+        expect(document.querySelector('.mc-import-file-name')?.textContent).toContain('too large');
+        expect(postMessage.mock.calls.some((c: any[]) => c[0]?.name === 'icsImport')).toBe(false);
+    });
+
     test('Import button: reads file and posts icsImport with correct payload (preserveLocalColor + targetFolderId + default color disabled)', async () => {
         setupDom(true);
         const {postMessage, getOnMessageCb} = installWebviewApi();

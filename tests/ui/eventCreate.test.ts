@@ -281,6 +281,9 @@ describe('src/ui/eventCreate.js', () => {
         const repeat = qs('#mc-event-repeat') as HTMLSelectElement;
         repeat.value = 'weekly';
         repeat.dispatchEvent(new Event('change'));
+        document.querySelectorAll<HTMLInputElement>('.mc-event-weekdays input').forEach((input) => {
+            input.checked = false;
+        });
         (qs('#mc-event-create-form') as HTMLFormElement).dispatchEvent(new Event('submit', {cancelable: true}));
 
         expect(postMessage.mock.calls.filter((call) => call[0]?.name === 'calendarEventCreate')).toHaveLength(0);
@@ -430,6 +433,7 @@ describe('src/ui/eventCreate.js', () => {
 
         const picker = qs('input[type="color"]') as HTMLInputElement;
         expect(picker.value.toLowerCase()).toBe('#007c7c');
+        expect(qs('#mc-event-create-form').classList.contains('mc-dark-theme')).toBe(false);
 
         document.documentElement.style.setProperty('--joplin-background-color', '#101010');
         sendPluginMessage(getOnMessageCb, {
@@ -439,5 +443,143 @@ describe('src/ui/eventCreate.js', () => {
         });
 
         expect(picker.value.toLowerCase()).toBe('#00e5e5');
+        expect(qs('#mc-event-create-form').classList.contains('mc-dark-theme')).toBe(true);
+    });
+
+    test('uiSettings keeps the color chosen by the user until the form is reset', () => {
+        setupDom(true);
+        const {postMessage, getOnMessageCb} = installWebviewApi();
+        loadEventCreateFresh();
+        const settings = (color: string) => sendPluginMessage(getOnMessageCb, {
+            name: 'uiSettings', defaultEventColor: color, defaultEventColorLight: color, defaultEventColorDark: color,
+        });
+        settings('#111111');
+        sendPluginMessage(getOnMessageCb, {name: 'folders', folders: [{id: 'folder1', title: 'Events', depth: 0}]});
+        const picker = qs('#mc-event-color') as HTMLInputElement;
+        picker.value = '#abcdef';
+        picker.dispatchEvent(new Event('input', {bubbles: true}));
+
+        settings('#222222');
+        expect(picker.value).toBe('#abcdef');
+
+        (qs('#mc-event-title') as HTMLInputElement).value = 'Planning';
+        qs('#mc-event-create-form').dispatchEvent(new Event('submit', {cancelable: true}));
+        const request = postMessage.mock.calls.find((c) => c[0]?.name === 'calendarEventCreate')?.[0];
+        expect(request.payload.color).toBe('#abcdef');
+
+        sendPluginMessage(getOnMessageCb, {name: 'calendarEventCreateDone', requestId: request.requestId, title: 'Planning'});
+        expect(picker.value).toBe('#222222');
+        settings('#333333');
+        expect(picker.value).toBe('#333333');
+    });
+
+    describe('suggested date and time', () => {
+        const values = () => ['start-date', 'start-time', 'end-date', 'end-time']
+            .map((id) => (qs(`#mc-event-${id}`) as HTMLInputElement).value);
+        const openAt = (now: string) => {
+            jest.useFakeTimers().setSystemTime(new Date(now));
+            setupDom(true);
+            installWebviewApi();
+            loadEventCreateFresh();
+        };
+        afterEach(() => jest.useRealTimers());
+
+        test.each([
+            ['2026-06-16T12:24:30', ['2026-06-16', '12:30', '2026-06-16', '13:30']],
+            ['2026-06-16T12:45:10', ['2026-06-16', '12:45', '2026-06-16', '13:45']],
+            ['2026-06-16T22:50:00', ['2026-06-16', '23:00', '2026-06-17', '00:00']],
+            ['2026-06-16T23:50:00', ['2026-06-17', '00:00', '2026-06-17', '01:00']],
+        ])('at %s the form suggests one hour from the next quarter', (now, expected) => {
+            openAt(now);
+            expect(values()).toEqual(expected);
+        });
+
+        const selectDay = (year: number, month: number, day: number) => document.dispatchEvent(
+            new CustomEvent('mycalendar:daySelected', {detail: {year, month, day}}),
+        );
+        const change = (id: string, value: string) => {
+            (qs(`#mc-event-${id}`) as HTMLInputElement).value = value;
+            qs(`#mc-event-${id}`).dispatchEvent(new Event('change', {bubbles: true}));
+        };
+
+        test('the day selected in the calendar is used, also after a reset', () => {
+            openAt('2026-06-16T23:50:00');
+
+            selectDay(2026, 7, 5);
+            expect(values()).toEqual(['2026-07-05', '00:00', '2026-07-05', '01:00']);
+
+            change('start-date', '2026-08-01');
+            qs('#mc-event-create-form').dispatchEvent(new Event('reset', {cancelable: true}));
+            expect(values()).toEqual(['2026-07-05', '00:00', '2026-07-05', '01:00']);
+
+            // Today is over in ten minutes, so the next quarter is already tomorrow.
+            selectDay(2026, 6, 16);
+            expect(values()).toEqual(['2026-06-17', '00:00', '2026-06-17', '01:00']);
+        });
+
+        test.each([['start-date', '2026-06-20'], ['end-time', '18:00']])('a %s set by the user is not replaced', (id, value) => {
+            openAt('2026-06-16T12:00:00');
+            change(id, value);
+            const before = values();
+
+            selectDay(2026, 7, 5);
+
+            expect(values()).toEqual(before);
+        });
+
+        test('the end moves with the start and keeps the duration', () => {
+            openAt('2026-06-16T12:00:00');
+            change('end-time', '14:30');
+
+            change('start-date', '2026-06-20');
+            expect(values()).toEqual(['2026-06-20', '12:00', '2026-06-20', '14:30']);
+            change('start-time', '22:00');
+            expect(values()).toEqual(['2026-06-20', '22:00', '2026-06-21', '00:30']);
+
+            change('start-date', '');
+            change('start-date', '2026-06-22');
+            expect(values()).toEqual(['2026-06-22', '22:00', '2026-06-23', '00:30']);
+        });
+
+        describe('repeat fields', () => {
+            const setRepeat = (value: string) => change('repeat', value);
+            const checkedDays = () => Array.from(document.querySelectorAll<HTMLInputElement>('.mc-event-weekdays input'))
+                .filter((input) => input.checked).map((input) => input.value);
+            const monthDay = () => qs('#mc-event-month-day') as HTMLInputElement;
+            const shown = () => ({
+                weekdays: !(qs('.mc-event-weekdays') as HTMLElement).hidden,
+                monthDay: !(monthDay().closest('label') as HTMLElement).hidden,
+            });
+
+            test.each([
+                ['daily', {weekdays: false, monthDay: false}],
+                ['weekly', {weekdays: true, monthDay: false}],
+                ['monthly', {weekdays: false, monthDay: true}],
+                ['yearly', {weekdays: false, monthDay: false}],
+            ])('%s shows only its own fields', (repeat, expected) => {
+                openAt('2026-06-16T12:00:00');
+                setRepeat(repeat);
+                expect(shown()).toEqual(expected);
+            });
+
+            test('the repeat days follow the start date until the user changes them', () => {
+                openAt('2026-06-16T12:00:00');
+                expect([checkedDays(), monthDay().value]).toEqual([['TU'], '16']);
+
+                change('start-date', '2026-06-21');
+                expect([checkedDays(), monthDay().value]).toEqual([['SU'], '21']);
+
+                const friday = qs('#mc-event-weekday-fr') as HTMLInputElement;
+                friday.checked = true;
+                friday.dispatchEvent(new Event('change', {bubbles: true}));
+                monthDay().value = '5';
+                monthDay().dispatchEvent(new Event('input', {bubbles: true}));
+                change('start-date', '2026-06-22');
+                expect([checkedDays(), monthDay().value]).toEqual([['FR', 'SU'], '5']);
+
+                qs('#mc-event-create-form').dispatchEvent(new Event('reset', {cancelable: true}));
+                expect([checkedDays(), monthDay().value]).toEqual([['TU'], '16']);
+            });
+        });
     });
 });

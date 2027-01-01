@@ -64,7 +64,7 @@ On desktop, use **Toggle My Calendar** from the View or Tools menu to show or hi
 1. Open the **My Calendar** panel.
 2. Find **Add event note**.
 3. Choose a notebook.
-4. Enter the event details.
+4. Enter the event details. The form starts with the day selected in the calendar.
 5. Select **Create**.
 
 The plugin creates a Joplin note, adds the selected tags, opens the note, and refreshes the calendar.
@@ -89,7 +89,7 @@ location: Conference Room B
 Only `start` is required. If `title` is missing, the note title is used.
 
 You can keep normal text before and after the block. You can also add several event blocks to one note. See the
-[examples](./examples) folder for all-day, recurring, timezone, and multi-event notes.
+[examples](./examples) folder for all-day, multi-day, recurring, timezone, to-do, and multi-event notes.
 
 ## Event fields
 
@@ -98,7 +98,7 @@ You can keep normal text before and after the block. You can also add several ev
 | `start`           | Event start. Required.                            | `2026-02-04 10:00+02:00`  |
 | `end`             | Event end.                                        | `2026-02-04 11:30+02:00`  |
 | `title`           | Event name. Uses the note title when empty.       | `Team meeting`            |
-| `description`     | Extra text shown in the day list.                 | `Review the current work` |
+| `description`     | Extra text kept in the note and in ICS exports.   | `Review the current work` |
 | `location`        | Event location.                                   | `Conference Room B`       |
 | `color`           | Event color in `#RGB` or `#RRGGBB` form.          | `#3498db`                 |
 | `tz`              | IANA timezone for a time without an offset.       | `America/Toronto`         |
@@ -123,7 +123,8 @@ Use one of these forms:
 start: 2026-02-04 10:00+02:00
 ```
 
-The UTC offset makes the time clear on every device.
+The UTC offset makes the time clear on every device. A repeating event keeps this offset all year, so its local time can
+move by an hour when daylight saving time changes. Use `tz` to keep the same local time.
 
 ```text
 start: 2026-02-04 10:00
@@ -138,6 +139,13 @@ start: 2026-02-04 10:00
 
 Without an offset or `tz`, the value is a local floating time and is shown as written.
 
+The day list always shows times in the timezone of your device.
+
+### Keyboard
+
+Use `Tab` to move between the toolbar, the calendar, and the day list. In the calendar, arrow keys select a day and
+`Page Up` / `Page Down` change the month. `Enter` or `Space` opens the selected event or button.
+
 ## Import ICS calendars
 
 ICS import is available on desktop.
@@ -148,10 +156,12 @@ ICS import is available on desktop.
 4. Select **Import**.
 
 The importer supports common files from Google Calendar, Outlook, Apple Calendar, and other calendar apps. It handles
-all-day events, timezones, repeats, excluded dates, changed or cancelled occurrences, descriptions, colors, and alarms.
+all-day events, IANA and Windows (Outlook) timezones, repeats, excluded dates, changed or cancelled occurrences, descriptions, colors, and alarms.
 
 When you import the same calendar again, the plugin uses event IDs to update existing notes instead of creating copies.
 Text outside the managed event block is kept. You can also choose whether a local event color should be kept.
+
+One import can contain up to 20 MB and 20,000 events. Scheduled downloads are limited to 5 MB.
 
 ### Scheduled import
 
@@ -163,6 +173,12 @@ https://example.com/calendar.ics | Work ;; https://example.com/home.ics | Person
 
 `;;` separates entries. `|` separates the URL from the exact notebook title. The interval can be set from 5 to 1440
 minutes. Use the download button in the calendar toolbar to run all scheduled imports now.
+
+Importing the same event into another notebook moves it there without a duplicate. If the same event appears in several
+scheduled calendars, it is kept in the notebook of the last one in the list.
+
+If you chose the wrong notebook, import the same file again into the right one. For a scheduled import, change the
+notebook in the settings instead: otherwise the next scheduled import moves the events back.
 
 ### ICS alarm reminders
 
@@ -296,6 +312,6 @@ See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
 ## License
 
-Copyright (c) 2025-2026 Volodymyr Oliinyk.
+Copyright (c) 2025-2027 Volodymyr Oliinyk.
 
 Licensed under the [MIT License](LICENSE).

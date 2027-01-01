@@ -2,7 +2,7 @@
 
 import {createCalendarPanel} from './views/calendarView';
 
-import {ensureAllEventsCache, invalidateAllEventsCache, refreshNoteCache} from './services/eventsCache';
+import {ensureAllEventsCache, markEventsCacheStale, refreshNoteCache} from './services/eventsCache';
 import {registerCalendarPanelController} from './uiBridge/panelController';
 import {SCHEDULED_ICS_IMPORT_SETTING_KEYS, registerSettings, SETTING_PANEL_VISIBLE} from './settings/settings';
 import {pushUiSettings} from "./uiBridge/uiSettings";
@@ -173,7 +173,12 @@ async function startPlugin(joplin: Joplin): Promise<void> {
     });
 
     await joplin.workspace?.onSyncComplete?.(async () => {
-        invalidateAllEventsCache();
+        markEventsCacheStale();
+        try {
+            await safePostMessage(joplin, panel, {name: 'refreshEvents'});
+        } catch (error) {
+            warn('pluginMain', 'Failed to refresh the calendar after sync (non-fatal):', error);
+        }
     });
 
     await pushUiSettingsSafely(joplin, panel, 'Initial pushUiSettings failed');

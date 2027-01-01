@@ -1,6 +1,12 @@
 // src/main/uiBridge/panelController.ts
 
-import {ensureAllEventsCache, getEventsCacheVersion, invalidateAllEventsCache} from '../services/eventsCache';
+import {
+    ensureAllEventsCache,
+    getEventsCacheVersion,
+    invalidateAllEventsCache,
+    isEventsCacheReady,
+    markEventsCacheStale,
+} from '../services/eventsCache';
 import {importIcsIntoNotes} from '../services/icsImportService';
 import {showToast} from '../utils/toast';
 import {pushUiSettings} from './uiSettings';
@@ -17,7 +23,6 @@ import {
     CalendarEventFormPayload,
     createCalendarEventNote,
 } from '../services/eventNoteService';
-import {eventOverlapsRange} from '../services/occurrenceService';
 
 function isoDate(utc: number): string {
     return new Date(utc).toISOString().slice(0, 10);
@@ -45,7 +50,6 @@ const KNOWN_MSG_NAMES = [
     'uiLog',
     'uiReady',
     'requestRangeEvents',
-    'dateClick',
     'openNote',
     'exportRangeIcs',
     'icsImport',
@@ -73,7 +77,6 @@ type PanelMsg =
 }
     | { name: 'uiReady' }
     | { name: 'requestRangeEvents'; fromUtc: number; toUtc: number }
-    | { name: 'dateClick'; dateUtc: number; fromUtc?: number; toUtc?: number }
     | { name: 'openNote'; id?: string }
     | { name: 'exportRangeIcs'; fromUtc: number; toUtc: number }
     | {
@@ -106,7 +109,7 @@ type ImportResultLike = {
     issues?: number;
     warnings?: Array<{
         code: string;
-        key: string;
+        key?: string;
         message: string;
         existingNoteId?: string;
         duplicateNoteId?: string;
@@ -126,15 +129,24 @@ function buildImportDoneText(result: ImportResultLike): string {
     return base;
 }
 
-type UtcRange = {
-    fromUtc: number;
-    toUtc: number;
-};
-
 type RangeCacheEntry = {
     version: number;
     events: Occurrence[];
 };
+
+// Fields used by src/ui/calendar.js. Descriptions, alarms and exclude dates can be large and
+// would be repeated for every occurrence.
+const PANEL_EVENT_FIELDS = [
+    'id', 'title', 'startUtc', 'endUtc', 'color', 'hasAlarms', 'is_todo', 'todo_completed', 'is_completed',
+] as const satisfies ReadonlyArray<keyof Occurrence>;
+
+type PanelEvent = Partial<Pick<Occurrence, typeof PANEL_EVENT_FIELDS[number]>>;
+
+function toPanelEvent(event: Occurrence): PanelEvent {
+    return Object.fromEntries(
+        PANEL_EVENT_FIELDS.filter((field) => event[field] !== undefined).map((field) => [field, event[field]]),
+    );
+}
 
 function buildRangeIcsFilename(fromUtc: number, toUtc: number): string {
     return `mycalendar_${isoDate(fromUtc)}_${isoDate(toUtc)}.ics`;
@@ -160,13 +172,6 @@ function restoreUiLogArg(arg: unknown): unknown {
 
 function isValidUtcRange(fromUtc: unknown, toUtc: unknown): boolean {
     return isNumber(fromUtc) && isNumber(toUtc) && fromUtc < toUtc;
-}
-
-function getDayRange(dateUtc: number): UtcRange {
-    return {
-        fromUtc: dateUtc,
-        toUtc: dateUtc + 24 * 60 * 60 * 1000,
-    };
 }
 
 function parseImportDefaultColor(value: unknown): string | undefined {
@@ -328,7 +333,7 @@ export async function registerCalendarPanelController(
     };
 
     const invalidateCalendarData = () => {
-        invalidateAllEventsCache();
+        markEventsCacheStale();
         clearRangeEventsCache();
     };
 
@@ -343,7 +348,7 @@ export async function registerCalendarPanelController(
         const all = await ensureAllEventsCache(joplin);
         const nextVersion = getEventsCacheVersion();
         const events = helpers.expandAllInRange(all, fromUtc, toUtc);
-        rangeEventsCache.set(key, {version: nextVersion, events});
+        if (isEventsCacheReady()) rangeEventsCache.set(key, {version: nextVersion, events});
         return events;
     };
 
@@ -367,36 +372,7 @@ export async function registerCalendarPanelController(
                 case 'requestRangeEvents': {
                     if (!isValidUtcRange(msg.fromUtc, msg.toUtc)) return;
                     const list = await getRangeEvents(msg.fromUtc, msg.toUtc);
-                    await post({name: 'rangeEvents', events: list});
-                    return;
-                }
-
-                case 'dateClick': {
-                    if (!isNumber(msg.dateUtc)) return;
-
-                    let dayStart: number;
-                    let dayEnd: number;
-                    if (isValidUtcRange(msg.fromUtc, msg.toUtc)) {
-                        dayStart = msg.fromUtc!;
-                        dayEnd = msg.toUtc!;
-                    } else {
-                        const range = getDayRange(msg.dateUtc);
-                        dayStart = range.fromUtc;
-                        dayEnd = range.toUtc;
-                    }
-
-                    const list = (await getRangeEvents(dayStart, dayEnd))
-                        .filter((e) => {
-                            if (!isNumber(e.startUtc)) return false;
-                            const endUtc = isNumber(e.endUtc) ? e.endUtc : undefined;
-                            return eventOverlapsRange(e.startUtc, endUtc, dayStart, dayEnd);
-                        });
-
-                    await post({
-                        name: 'showEvents',
-                        dateUtc: msg.dateUtc,
-                        events: list,
-                    });
+                    await post({name: 'rangeEvents', events: list.map(toPanelEvent)});
                     return;
                 }
 
@@ -442,9 +418,10 @@ export async function registerCalendarPanelController(
                 }
 
                 case 'clearEventsCache': {
-                    invalidateCalendarData();
+                    invalidateAllEventsCache();
+                    clearRangeEventsCache();
                     await post({name: 'redrawMonth'});
-                    await showToast('info', 'Events cache cleared', 3000);
+                    await showToast('info', 'Calendar refreshed', 3000);
                     return;
                 }
 

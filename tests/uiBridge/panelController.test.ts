@@ -17,6 +17,8 @@ jest.mock('../../src/main/services/eventsCache', () => ({
     ensureAllEventsCache: jest.fn(),
     getEventsCacheVersion: jest.fn(),
     invalidateAllEventsCache: jest.fn(),
+    isEventsCacheReady: jest.fn(),
+    markEventsCacheStale: jest.fn(),
 }));
 
 jest.mock('../../src/main/services/icsImportService', () => ({
@@ -42,7 +44,9 @@ jest.mock('../../src/main/utils/logger', () => ({
 import {
     ensureAllEventsCache,
     getEventsCacheVersion,
-    invalidateAllEventsCache
+    invalidateAllEventsCache,
+    isEventsCacheReady,
+    markEventsCacheStale,
 } from '../../src/main/services/eventsCache';
 import {importIcsIntoNotes} from '../../src/main/services/icsImportService';
 import {createCalendarEventNote} from '../../src/main/services/eventNoteService';
@@ -119,6 +123,7 @@ async function setup() {
 beforeEach(() => {
     jest.clearAllMocks();
     (getEventsCacheVersion as jest.Mock).mockReturnValue(1);
+    (isEventsCacheReady as jest.Mock).mockReturnValue(true);
 });
 
 describe('panelController', () => {
@@ -182,6 +187,22 @@ describe('panelController', () => {
         });
     });
 
+    test('requestRangeEvents -> sends only the fields the panel displays', async () => {
+        const {handler, postMessage, helpers} = await setup();
+        const shown = {
+            id: 'n1', title: 'T', startUtc: 11, endUtc: 12, color: '#fff',
+            hasAlarms: true, is_todo: 1, todo_completed: 5, is_completed: 1,
+        };
+        (ensureAllEventsCache as jest.Mock).mockResolvedValue([]);
+        helpers.expandAllInRange.mockReturnValue([
+            {...shown, tz: 'UTC', description: 'long text', location: 'Room', exdates: ['x'], valarms: [{trigger: '-PT5M'}]},
+        ]);
+
+        await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
+
+        expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'rangeEvents', events: [shown]});
+    });
+
     test('requestRangeEvents -> works with wrapped message payload', async () => {
         const {handler, postMessage, helpers} = await setup();
 
@@ -212,6 +233,22 @@ describe('panelController', () => {
         expect(postMessage).toHaveBeenLastCalledWith('panel-1', {
             name: 'rangeEvents',
             events: [{id: 'expanded'}],
+        });
+    });
+
+    test('requestRangeEvents -> does not cache a range built from an unready events cache', async () => {
+        const {handler, postMessage} = await setup();
+        (isEventsCacheReady as jest.Mock).mockReturnValueOnce(false);
+        (ensureAllEventsCache as jest.Mock)
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([{id: 'recovered'}]);
+
+        await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
+        await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
+
+        expect(postMessage).toHaveBeenLastCalledWith('panel-1', {
+            name: 'rangeEvents',
+            events: [{id: 'recovered'}],
         });
     });
 
@@ -269,72 +306,6 @@ describe('panelController', () => {
         expect(helpers.expandAllInRange).not.toHaveBeenCalled();
         expect(postMessage).not.toHaveBeenCalled();
     });
-    test('dateClick -> expands and filters the half-open day range [dayStart..dayEnd)', async () => {
-        const {handler, postMessage, helpers} = await setup();
-
-        const dayStart = Date.UTC(2025, 0, 10, 0, 0, 0, 0);
-        const dayEnd = dayStart + 24 * 60 * 60 * 1000;
-
-        (ensureAllEventsCache as jest.Mock).mockResolvedValue([{any: 'all'}]);
-
-        helpers.expandAllInRange.mockReturnValue([
-            {id: 'in1', startUtc: dayStart},
-            {id: 'in2', startUtc: dayEnd - 1},
-            {id: 'out1', startUtc: dayStart - 1},
-            {id: 'out2', startUtc: dayEnd},
-        ]);
-
-        await handler({name: 'dateClick', dateUtc: dayStart});
-
-        expect(helpers.expandAllInRange).toHaveBeenCalledWith([{any: 'all'}], dayStart, dayEnd);
-
-        expect(postMessage).toHaveBeenCalledWith('panel-1', {
-            name: 'showEvents',
-            dateUtc: dayStart,
-            events: [
-                {id: 'in1', startUtc: dayStart},
-                {id: 'in2', startUtc: dayEnd - 1},
-            ],
-        });
-    });
-
-    test('dateClick -> keeps overnight events that overlap the clicked day even if they started before dayStart', async () => {
-        const {handler, postMessage, helpers} = await setup();
-
-        const dayStart = Date.UTC(2025, 0, 11, 0, 0, 0, 0);
-        // const dayEnd = dayStart + 24 * 60 * 60 * 1000 - 1;
-        const overnightStart = dayStart - 60 * 60 * 1000;
-        const overnightEnd = dayStart + 2 * 60 * 60 * 1000;
-
-        (ensureAllEventsCache as jest.Mock).mockResolvedValue([{any: 'all'}]);
-
-        helpers.expandAllInRange.mockReturnValue([
-            {id: 'overnight', startUtc: overnightStart, endUtc: overnightEnd},
-            {id: 'same-day', startUtc: dayStart + 60 * 60 * 1000, endUtc: dayStart + 2 * 60 * 60 * 1000},
-        ]);
-
-        await handler({name: 'dateClick', dateUtc: dayStart});
-
-        expect(postMessage).toHaveBeenCalledWith('panel-1', {
-            name: 'showEvents',
-            dateUtc: dayStart,
-            events: [
-                {id: 'overnight', startUtc: overnightStart, endUtc: overnightEnd},
-                {id: 'same-day', startUtc: dayStart + 60 * 60 * 1000, endUtc: dayStart + 2 * 60 * 60 * 1000},
-            ],
-        });
-    });
-
-    test('dateClick -> ignores when dateUtc is missing / invalid', async () => {
-        const {handler, postMessage} = await setup();
-
-        await handler({name: 'dateClick'} as any);
-        await handler({name: 'dateClick', dateUtc: 'x'} as any);
-
-        expect(postMessage).not.toHaveBeenCalled();
-        expect(ensureAllEventsCache).not.toHaveBeenCalled();
-    });
-
     test('openNote -> executes joplin command', async () => {
         const {handler, execute} = await setup();
 
@@ -352,7 +323,7 @@ describe('panelController', () => {
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'importError', error: 'Missing ICS content'});
         expect(showToast).toHaveBeenCalledWith('error', 'ICS import failed: Missing ICS content', 5000);
         expect(importIcsIntoNotes).not.toHaveBeenCalled();
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
     });
 
     test('openNote -> ignores when id is missing', async () => {
@@ -439,7 +410,7 @@ describe('panelController', () => {
         expect(showToast).toHaveBeenCalledWith('info', 'Saving...', 5000);
 
         // invalidate cache after successful import
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
 
         // importDone
         expect(postMessage).toHaveBeenCalledWith('panel-1', {
@@ -548,7 +519,7 @@ describe('panelController', () => {
         await handler({name: 'icsImport', ics: 'BEGIN:VCALENDAR...'});
         await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(ensureAllEventsCache).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenNthCalledWith(2, [{id: 'after-import'}], 10, 20);
@@ -656,7 +627,7 @@ describe('panelController', () => {
 
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'importError', error: 'boom'});
         expect(showToast).toHaveBeenCalledWith('error', 'ICS import failed: boom', 5000);
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
     });
 
     test('icsImport failure -> supports non-Error throws (string)', async () => {
@@ -684,7 +655,7 @@ describe('panelController', () => {
         await handler({name: 'calendarEventCreate', payload});
 
         expect(createCalendarEventNote).toHaveBeenCalledWith(joplin, payload);
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(execute).toHaveBeenCalledWith('openNote', 'note-1');
         expect(postMessage).toHaveBeenCalledWith('panel-1', {
             name: 'calendarEventCreateDone',
@@ -718,7 +689,7 @@ describe('panelController', () => {
         });
         await handler({name: 'requestRangeEvents', fromUtc: 10, toUtc: 20});
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(ensureAllEventsCache).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenCalledTimes(2);
         expect(helpers.expandAllInRange).toHaveBeenNthCalledWith(2, [{id: 'after-create'}], 10, 20);
@@ -743,7 +714,7 @@ describe('panelController', () => {
             payload: {targetFolderId: 'folder1', title: 'Partial event', start: '2026-06-16 10:00'},
         });
 
-        expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
+        expect(markEventsCacheStale).toHaveBeenCalledTimes(1);
         expect(execute).toHaveBeenCalledWith('openNote', 'note-partial');
         expect(postMessage).toHaveBeenCalledWith('panel-1', {
             name: 'calendarEventCreateDone',
@@ -783,7 +754,7 @@ describe('panelController', () => {
 
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'calendarEventCreateError', error: 'bad date'});
         expect(showToast).toHaveBeenCalledWith('error', 'Event creation failed: bad date', 5000);
-        expect(invalidateAllEventsCache).not.toHaveBeenCalled();
+        expect(markEventsCacheStale).not.toHaveBeenCalled();
     });
 
     test('calendarEventCreate returns structured validation metadata and echoes requestId', async () => {
@@ -825,7 +796,7 @@ describe('panelController', () => {
 
         expect(invalidateAllEventsCache).toHaveBeenCalledTimes(1);
         expect(postMessage).toHaveBeenCalledWith('panel-1', {name: 'redrawMonth'});
-        expect(showToast).toHaveBeenCalledWith('info', 'Events cache cleared', 3000);
+        expect(showToast).toHaveBeenCalledWith('info', 'Calendar refreshed', 3000);
     });
 
     test('runScheduledIcsImport -> runs controller and posts completion', async () => {

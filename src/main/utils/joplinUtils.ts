@@ -1,6 +1,7 @@
 // src/main/utils/joplinUtils.ts
 
 import {normalizeColorIfHex} from './colorUtils';
+import {lastClosingFenceEnd} from './fencedBlocks';
 
 export function normalizeRecurrenceIdForKey(recurrenceId?: string): string {
     const v = (recurrenceId || '').trim();
@@ -23,19 +24,26 @@ export function makeEventKey(uid: string, recurrenceId?: string): string {
 }
 
 export function parseUidAndRecurrence(inner: string): { uid?: string; recurrence_id?: string } {
-    const uidM = inner.match(/^[ \t]*uid[ \t]*:[ \t]*(.*?)[ \t]*$/im);
-    const ridM = inner.match(/^[ \t]*recurrence_id[ \t]*:[ \t]*(.*?)[ \t]*$/im);
-    return {
-        uid: uidM?.[1]?.trim() || undefined,
-        recurrence_id: (ridM?.[1] ?? '').trim(),
-    };
+    let uid = '';
+    let recurrenceId = '';
+    // The last value wins, as in the event parser: the plugin writes the real identity after the
+    // description, whose text may itself contain "uid:" in notes created by older versions.
+    for (const line of inner.split(/\r?\n/)) {
+        const m = line.match(/^[ \t]*(uid|recurrence_id)[ \t]*:(.*)$/i);
+        if (!m) continue;
+        const value = m[2].trim();
+        if (m[1].toLowerCase() === 'uid') uid = value || uid;
+        else recurrenceId = value || recurrenceId;
+    }
+    return {uid: uid || undefined, recurrence_id: recurrenceId};
 }
 
 export function extractAllAlarmKeysFromBody(body: string): { key: string; uid: string; recurrence_id: string }[] {
     const re = /(^|\r?\n)[ \t]*```mycalendar-alarm[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```(?=\r?\n|$)/g;
     const out: { key: string; uid: string; recurrence_id: string }[] = [];
+    const text = body.slice(0, lastClosingFenceEnd(body));
     let m: RegExpExecArray | null;
-    while ((m = re.exec(body)) !== null) {
+    while ((m = re.exec(text)) !== null) {
         const inner = m[2] || '';
         const meta = parseUidAndRecurrence(inner);
         if (!meta.uid) continue;
@@ -48,9 +56,10 @@ export function extractAllAlarmKeysFromBody(body: string): { key: string; uid: s
 export function extractAllEventKeysFromBody(body: string): string[] {
     const re = /(^|\r?\n)[ \t]*```mycalendar-event[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```(?=\r?\n|$)/g;
     const keys: string[] = [];
+    const text = body.slice(0, lastClosingFenceEnd(body));
     let m: RegExpExecArray | null;
 
-    while ((m = re.exec(body)) !== null) {
+    while ((m = re.exec(text)) !== null) {
         const inner = m[2] || '';
         const meta = parseUidAndRecurrence(inner);
         if (!meta.uid) continue;
@@ -73,7 +82,8 @@ export function replaceEventBlockByKey(
 
     let changed = false;
 
-    const out = body.replace(re, (fullMatch, prefixNL, wholeBlock) => {
+    const fencedEnd = lastClosingFenceEnd(body);
+    const out = body.slice(0, fencedEnd).replace(re, (fullMatch, prefixNL, wholeBlock) => {
         const innerM = wholeBlock.match(/^[ \t]*```mycalendar-event[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/);
         const inner = innerM?.[1] ?? '';
 
@@ -99,16 +109,18 @@ export function replaceEventBlockByKey(
         return fullMatch;
     });
 
-    if (changed) return out;
+    if (changed) return out + body.slice(fencedEnd);
 
-    const trimmed = (body || '').replace(/\s+$/, '');
+    const trimmed = (body || '').trimEnd();
     return (trimmed ? trimmed + '\n\n' : '') + newBlock + '\n';
 }
 
 function parseColor(inner: string): string | undefined {
-    const m = inner.match(/^\s*color\s*:\s*(.+?)\s*$/im);
-    if (!m?.[1]) return undefined;
-    return normalizeColorIfHex(m[1], {allowShort: true}) || undefined;
+    for (const line of inner.split(/\r?\n/)) {
+        const value = line.match(/^[ \t]*color[ \t]*:(.*)$/i)?.[1].trim();
+        if (value) return normalizeColorIfHex(value, {allowShort: true}) || undefined;
+    }
+    return undefined;
 }
 
 export function extractEventColorFromBody(body: string, uid: string, recurrenceId?: string): string | undefined {
@@ -116,9 +128,10 @@ export function extractEventColorFromBody(body: string, uid: string, recurrenceI
     const targetRid = normalizeRecurrenceIdForKey(recurrenceId);
 
     const re = /(^|\r?\n)[ \t]*```mycalendar-event[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```(?=\r?\n|$)/g;
+    const text = body.slice(0, lastClosingFenceEnd(body));
     let m: RegExpExecArray | null;
 
-    while ((m = re.exec(body)) !== null) {
+    while ((m = re.exec(text)) !== null) {
         const inner = m[2] || '';
         const meta = parseUidAndRecurrence(inner);
 

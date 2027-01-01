@@ -49,6 +49,7 @@
     };
 
     const DEFAULT_EVENT_COLOR = '#1470d9';
+    const TIME_STEP_MINUTES = 15;
 
     const FALLBACK_TIME_ZONES = [
         'UTC',
@@ -263,15 +264,22 @@
         return uiSettings.timeFormat === '12h' ? '12h' : '24h';
     }
 
+    function formatDateParts(year, month, day) {
+        return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+
+    function getTodayDate() {
+        const d = new Date();
+        return formatDateParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    }
+
     function getLocalParts(offsetMinutes) {
-        const d = new Date(Date.now() + (offsetMinutes || 0) * 60 * 1000);
-        d.setSeconds(0, 0);
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
+        const d = new Date();
+        // The time lists have 15-minute steps; any other value would fall back to 09:00.
+        d.setMinutes(Math.ceil(d.getMinutes() / TIME_STEP_MINUTES) * TIME_STEP_MINUTES + (offsetMinutes || 0), 0, 0);
         const h = String(d.getHours()).padStart(2, '0');
         const min = String(d.getMinutes()).padStart(2, '0');
-        return {date: `${y}-${m}-${day}`, time: `${h}:${min}`};
+        return {date: formatDateParts(d.getFullYear(), d.getMonth() + 1, d.getDate()), time: `${h}:${min}`};
     }
 
     function formatTimeLabel(value) {
@@ -288,7 +296,7 @@
     function fillTimeSelect(selectEl, selectedValue) {
         const previous = selectedValue || selectEl.value || '09:00';
         selectEl.innerHTML = '';
-        for (let total = 0; total < 24 * 60; total += 15) {
+        for (let total = 0; total < 24 * 60; total += TIME_STEP_MINUTES) {
             const h = String(Math.floor(total / 60)).padStart(2, '0');
             const m = String(total % 60).padStart(2, '0');
             const value = `${h}:${m}`;
@@ -582,6 +590,11 @@
         fillTimeZoneSelect(tzSelect);
         const allDayInput = el('input', {id: IDS.allDay, name: 'allDay', type: 'checkbox'});
         const colorInput = el('input', {id: IDS.color, name: 'color', type: 'color', value: getDefaultEventColor()});
+        // Settings are sent again whenever the panel becomes visible, so they must not undo the user's choice.
+        let colorChosenByUser = false;
+        colorInput.addEventListener('input', () => {
+            colorChosenByUser = true;
+        });
         const locationInput = el('input', {
             id: IDS.location,
             name: 'location',
@@ -765,10 +778,52 @@
             }
         }
 
+        function updateThemeClass() {
+            form.classList.toggle('mc-dark-theme', isDarkTheme());
+        }
+
         function updateDateInputModes() {
             const allDay = !!allDayInput.checked;
             startTimeSelect.disabled = allDay;
             endTimeSelect.disabled = allDay;
+        }
+
+        // Form values are compared as if they were UTC, so daylight saving time does not change the duration.
+        function readDateTime(dateInput, timeSelect) {
+            return Date.parse(`${dateInput.value}T${timeSelect.value}:00Z`);
+        }
+
+        function writeDateTime(dateInput, timeSelect, timestamp) {
+            const iso = new Date(timestamp).toISOString();
+            dateInput.value = iso.slice(0, 10);
+            timeSelect.value = iso.slice(11, 16);
+        }
+
+        let selectedDate = '';
+        let datesChangedByUser = false;
+        let lastStart = readDateTime(startDateInput, startTimeSelect);
+
+        /** Suggests one hour at the next quarter, on the day selected in the calendar. */
+        function suggestDates() {
+            const next = getLocalParts(0);
+            const isOtherDay = selectedDate && selectedDate !== getTodayDate();
+            startDateInput.value = isOtherDay ? selectedDate : next.date;
+            startTimeSelect.value = next.time;
+            lastStart = readDateTime(startDateInput, startTimeSelect);
+            writeDateTime(endDateInput, endTimeSelect, lastStart + 60 * 60 * 1000);
+            datesChangedByUser = false;
+            suggestRepeatDays();
+        }
+
+        /** Keeps the duration when the start is moved. */
+        function moveEndWithStart() {
+            datesChangedByUser = true;
+            const start = readDateTime(startDateInput, startTimeSelect);
+            const end = readDateTime(endDateInput, endTimeSelect);
+            if (Number.isNaN(start)) return;
+            if (!Number.isNaN(end)) writeDateTime(endDateInput, endTimeSelect, end + start - lastStart);
+            lastStart = start;
+            suggestRepeatDays();
         }
 
         function refreshTimeFormat() {
@@ -777,10 +832,29 @@
             updateDateInputModes();
         }
 
+        let weekdaysChangedByUser = false;
+        let monthDayChangedByUser = false;
+
+        /** Repeats on the day of the start date until the user chooses other days. */
+        function suggestRepeatDays() {
+            const start = readDateTime(startDateInput, startTimeSelect);
+            if (Number.isNaN(start)) return;
+            const date = new Date(start);
+            const weekdayIndex = (date.getUTCDay() + 6) % 7; // Monday first, like weekdayInputs
+            if (!weekdaysChangedByUser) {
+                weekdayInputs.forEach((input, index) => {
+                    input.checked = index === weekdayIndex;
+                });
+            }
+            if (!monthDayChangedByUser) byMonthDayInput.value = String(date.getUTCDate());
+        }
+
         function updateRecurrenceVisibility() {
             const isVisible = repeatSelect.value !== 'none';
             recurrenceDetails.hidden = !isVisible;
             repeatSelect.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+            monthDayField.hidden = repeatSelect.value !== 'monthly';
+            weekdaysRow.hidden = repeatSelect.value !== 'weekly';
             for (const control of recurrenceDetails.querySelectorAll('input, textarea, select')) {
                 control.disabled = !isVisible;
             }
@@ -890,24 +964,18 @@
 
         function resetEventForm({focusTitle = true, clearStatus = true} = {}) {
             titleInput.value = '';
-            const nextStartParts = getLocalParts(0);
-            const nextEndParts = getLocalParts(60);
-            startDateInput.value = nextStartParts.date;
-            endDateInput.value = nextEndParts.date;
-            fillTimeSelect(startTimeSelect, nextStartParts.time);
-            fillTimeSelect(endTimeSelect, nextEndParts.time);
+            weekdaysChangedByUser = false;
+            monthDayChangedByUser = false;
+            suggestDates();
             allDayInput.checked = false;
             colorInput.value = getDefaultEventColor();
+            colorChosenByUser = false;
             locationInput.value = '';
             descriptionInput.value = '';
             repeatSelect.value = 'none';
             repeatIntervalInput.value = '1';
             repeatUntilInput.value = '';
-            byMonthDayInput.value = '';
             exdatesInput.value = '';
-            weekdayInputs.forEach((input) => {
-                input.checked = false;
-            });
             Array.from(tagSelect.options).forEach((option) => {
                 option.selected = false;
             });
@@ -934,6 +1002,26 @@
         }
 
         allDayInput.addEventListener('change', updateDateInputModes);
+        for (const control of [startDateInput, startTimeSelect]) control.addEventListener('change', moveEndWithStart);
+        for (const input of weekdayInputs) {
+            input.addEventListener('change', () => {
+                weekdaysChangedByUser = true;
+            });
+        }
+        byMonthDayInput.addEventListener('input', () => {
+            monthDayChangedByUser = true;
+        });
+        for (const control of [endDateInput, endTimeSelect]) {
+            control.addEventListener('change', () => {
+                datesChangedByUser = true;
+            });
+        }
+        document.addEventListener('mycalendar:daySelected', (event) => {
+            const {year, month, day} = event.detail;
+            selectedDate = formatDateParts(year, month, day);
+            // Looking around the calendar must not undo a date the user has set in the form.
+            if (!datesChangedByUser) suggestDates();
+        });
         repeatSelect.addEventListener('change', updateRecurrenceVisibility);
         tagSelect.addEventListener('change', updateTagSummary);
         tagPickerButton.addEventListener('click', () => setTagPickerOpen(tagDropdown.hidden));
@@ -985,6 +1073,7 @@
             reloadBtn,
         ]);
 
+        const monthDayField = createField('Day of month', byMonthDayInput);
         const weekdaysRow = el('div', {class: 'mc-event-weekdays'}, weekdayInputs.map((input) => (
             el('label', {class: 'mc-event-weekday'}, [input, el('span', {}, [input.value])])
         )));
@@ -998,8 +1087,8 @@
         recurrenceDetails.appendChild(el('div', {class: 'mc-event-grid-2'}, [
             createField('Every', repeatIntervalInput),
             createField('Until', repeatUntilInput),
-            createField('Day of month', byMonthDayInput),
-            createField('Exclude dates', exdatesInput),
+            monthDayField,
+            createField('Exclude dates', exdatesInput, 'mc-event-field-full'),
         ]));
         recurrenceDetails.appendChild(el('p', {
             id: 'mc-event-exclude-dates-help',
@@ -1098,19 +1187,15 @@
                 if (typeof msg.debug === 'boolean') uiSettings.debug = msg.debug;
                 if (typeof msg.defaultEventColor === 'string') {
                     uiSettings.defaultEventColor = msg.defaultEventColor;
-                    const nextColor = getDefaultEventColor();
-                    if (nextColor) colorInput.value = nextColor;
                 }
                 if (typeof msg.defaultEventColorLight === 'string') {
                     uiSettings.defaultEventColorLight = msg.defaultEventColorLight;
-                    const nextColor = getDefaultEventColor();
-                    if (nextColor) colorInput.value = nextColor;
                 }
                 if (typeof msg.defaultEventColorDark === 'string') {
                     uiSettings.defaultEventColorDark = msg.defaultEventColorDark;
-                    const nextColor = getDefaultEventColor();
-                    if (nextColor) colorInput.value = nextColor;
                 }
+                updateThemeClass();
+                if (!colorChosenByUser) colorInput.value = getDefaultEventColor();
                 if (msg.timeFormat === '12h' || msg.timeFormat === '24h') {
                     uiSettings.timeFormat = msg.timeFormat;
                     refreshTimeFormat();
@@ -1118,6 +1203,8 @@
             }
         });
 
+        updateThemeClass();
+        suggestRepeatDays();
         postToPlugin({name: MSG.UI_READY});
         requestFolders();
         requestTags();

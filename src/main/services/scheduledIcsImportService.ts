@@ -7,8 +7,8 @@ import {
     getDefaultEventColor,
 } from '../settings/settings';
 import {getAllFolders, resolveFolderIdByTitle} from './folderService';
-import {importIcsIntoNotes} from './icsImportService';
-import {invalidateAllEventsCache} from './eventsCache';
+import {createImportNotesSnapshot, importIcsIntoNotes} from './icsImportService';
+import {markEventsCacheStale} from './eventsCache';
 import {Joplin} from '../types/joplin.interface';
 import {dbg, err, log, warn} from '../utils/logger';
 import {showToast} from '../utils/toast';
@@ -37,6 +37,8 @@ type StartOptions = {
 };
 
 const REQUEST_TIMEOUT_MS = 30_000;
+// Overall limit per request: the idle timeout alone never fires for a server that keeps trickling bytes.
+const REQUEST_DEADLINE_MS = 120_000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 
@@ -65,34 +67,30 @@ function mergeSummary(target: ImportSummary, next: ImportSummary): ImportSummary
     return target;
 }
 
+function hasNoteChanges(result: ImportSummary): boolean {
+    return result.added + result.updated + result.alarmsCreated + result.alarmsDeleted + result.alarmsUpdated > 0;
+}
+
 function isDesktopPlatform(platform: unknown): boolean {
     return String(platform ?? '').toLowerCase() !== 'mobile';
 }
 
-function maskUrlQuery(url: string): string {
-    const raw = String(url || '').trim();
-    if (!raw) return raw;
-
+/**
+ * Private ICS links often carry their secret in the path (e.g. Google's ".../private-<token>/basic.ics"),
+ * so only the host is safe to show in logs and toasts.
+ */
+function maskUrl(url: string): string {
     try {
-        const parsed = new URL(raw);
-        if (!parsed.search) return parsed.toString();
-
-        const redacted = new URLSearchParams();
-        const source = new URLSearchParams(parsed.search);
-        for (const [key] of source.entries()) {
-            redacted.append(key, '[redacted]');
-        }
-        parsed.search = redacted.toString() ? `?${redacted.toString()}` : '';
-        return parsed.toString();
+        const parsed = new URL(url);
+        return `${parsed.protocol}//${parsed.host}/[redacted]`;
     } catch {
-        return raw;
+        return '[redacted URL]';
     }
 }
 
-function maskUrlQueryInText(text: string, url: string): string {
+function maskUrlInText(text: string, url: string): string {
     if (!text || !url) return text;
-    const masked = maskUrlQuery(url);
-    return text.split(url).join(masked);
+    return text.split(url).join(maskUrl(url));
 }
 
 function buildImportDoneText(notebookTitle: string, result: ImportSummary): string {
@@ -126,6 +124,22 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
     const client = https;
 
     return new Promise<string>((resolve, reject) => {
+        const abortWithTimeout = () => {
+            const error = new Error('ICS request timed out');
+            fail(error);
+            req.destroy(error);
+        };
+        const deadline = setTimeout(abortWithTimeout, REQUEST_DEADLINE_MS);
+        // Every path must settle: a pending promise would block all later import cycles.
+        const succeed = (value: string | Promise<string>) => {
+            clearTimeout(deadline);
+            resolve(value);
+        };
+        const fail = (error: unknown) => {
+            clearTimeout(deadline);
+            reject(error);
+        };
+
         const req = client.get(parsed, {
             headers: {
                 Accept: 'text/calendar,text/plain;q=0.9,*/*;q=0.1',
@@ -135,21 +149,30 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
             const status = res.statusCode ?? 0;
             const location = res.headers.location;
 
+            res.on('error', fail);
+            res.on('aborted', () => fail(new Error('ICS download was interrupted')));
+
             if (status >= 300 && status < 400 && location) {
                 res.resume();
                 if (redirectsLeft <= 0) {
-                    reject(new Error('Too many redirects while downloading ICS'));
+                    fail(new Error('Too many redirects while downloading ICS'));
                     return;
                 }
 
-                const nextUrl = new URL(location, parsed).toString();
-                void downloadIcsFromUrl(nextUrl, redirectsLeft - 1).then(resolve, reject);
+                let nextUrl: string;
+                try {
+                    nextUrl = new URL(location, parsed).toString();
+                } catch {
+                    fail(new Error('Invalid redirect while downloading ICS'));
+                    return;
+                }
+                succeed(downloadIcsFromUrl(nextUrl, redirectsLeft - 1));
                 return;
             }
 
             if (status < 200 || status >= 300) {
                 res.resume();
-                reject(new Error(`HTTP ${status} while downloading ICS`));
+                fail(new Error(`HTTP ${status} while downloading ICS`));
                 return;
             }
 
@@ -160,7 +183,9 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
                 const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
                 total += buf.length;
                 if (total > MAX_RESPONSE_BYTES) {
-                    req.destroy(new Error('ICS response is too large'));
+                    const error = new Error('ICS response is too large');
+                    fail(error);
+                    req.destroy(error);
                     return;
                 }
                 chunks.push(buf);
@@ -169,18 +194,16 @@ export async function downloadIcsFromUrl(url: string, redirectsLeft: number = MA
             res.on('end', () => {
                 const text = Buffer.concat(chunks).toString('utf8').trim();
                 if (!text) {
-                    reject(new Error('ICS response is empty'));
+                    fail(new Error('ICS response is empty'));
                     return;
                 }
-                resolve(text);
+                succeed(text);
             });
         });
 
-        req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-            req.destroy(new Error('ICS request timed out'));
-        });
+        req.setTimeout(REQUEST_TIMEOUT_MS, abortWithTimeout);
 
-        req.on('error', reject);
+        req.on('error', fail);
     });
 }
 
@@ -192,6 +215,8 @@ export async function startScheduledIcsImport(
     let disposed = false;
     let running = false;
     let configVersion = 0;
+    // Kept between cycles so that a feed that fails to download once does not lose its events.
+    let ownerByUid = new Map<string, number>();
     let runningCompletion: Promise<void> | null = null;
     let resolveRunningCompletion: (() => void) | null = null;
 
@@ -216,7 +241,8 @@ export async function startScheduledIcsImport(
             resolveRunningCompletion = resolve;
         });
         const summary = emptySummary();
-        let importedAtLeastOne = false;
+        const snapshot = createImportNotesSnapshot();
+        let notesChanged = false;
         try {
             const entries = await getScheduledIcsImportEntries(joplin);
             if (!entries.length) return;
@@ -225,9 +251,10 @@ export async function startScheduledIcsImport(
             const importAlarmRangeDays = await getIcsImportAlarmRangeDays(joplin);
             const defaultEventColor = await getDefaultEventColor(joplin);
 
-            for (const entry of entries) {
+            // The last entry owns shared events, so import it first: the others then skip them instead of moving them twice.
+            for (const [feedIndex, entry] of [...entries.entries()].reverse()) {
                 const url = entry.url;
-                const safeUrl = maskUrlQuery(url);
+                const safeUrl = maskUrl(url);
                 try {
                     if (!isCurrentVersion(version)) return;
                     const {folderId, reason} = resolveFolderIdByTitle(folders, entry.notebookTitle);
@@ -255,8 +282,10 @@ export async function startScheduledIcsImport(
                         true,
                         defaultEventColor || undefined,
                         importAlarmRangeDays,
+                        undefined,
+                        {snapshot, ownership: {feedIndex, ownerByUid}},
                     );
-                    importedAtLeastOne = true;
+                    if (hasNoteChanges(result)) notesChanged = true;
                     mergeSummary(summary, result);
                     log(
                         'scheduledIcsImport',
@@ -268,10 +297,10 @@ export async function startScheduledIcsImport(
                     }
                 } catch (error) {
                     summary.errors += 1;
-                    const errText = getErrorText(error);
-                    warn('scheduledIcsImport', `Failed to import ${safeUrl}:`, error);
+                    // Log the masked text only: the raw error object may contain the private URL.
+                    const safeErrorText = maskUrlInText(getErrorText(error), url);
+                    warn('scheduledIcsImport', `Failed to import ${safeUrl}: ${safeErrorText}`);
                     if (isCurrentVersion(version)) {
-                        const safeErrorText = maskUrlQueryInText(errText, url);
                         warn('scheduledIcsImport', `Scheduled ICS import failed for ${entry.notebookTitle}: ${safeErrorText}`);
                         await showScheduledImportErrorToast(entry.notebookTitle, safeErrorText);
                     }
@@ -281,8 +310,8 @@ export async function startScheduledIcsImport(
         } catch (error) {
             err('scheduledIcsImport', 'Scheduled ICS import cycle failed:', error);
         } finally {
-            if (importedAtLeastOne) {
-                invalidateAllEventsCache();
+            if (notesChanged) {
+                markEventsCacheStale();
                 try {
                     await options.onAfterImport?.(summary);
                 } catch (error) {
@@ -303,6 +332,8 @@ export async function startScheduledIcsImport(
         if (activeCycle) await activeCycle;
         if (disposed) return;
         configVersion += 1;
+        // A new map, because an import that is still running may write to the old one.
+        ownerByUid = new Map();
         const version = configVersion;
 
         const entries = await getScheduledIcsImportEntries(joplin);

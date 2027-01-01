@@ -28,10 +28,10 @@
         UI_ACK: 'uiAck',
         UI_SETTINGS: 'uiSettings',
         REDRAW_MONTH: 'redrawMonth',
+        REFRESH_EVENTS: 'refreshEvents',
         IMPORT_DONE: 'importDone',
         IMPORT_ERROR: 'importError',
         RANGE_EVENTS: 'rangeEvents',
-        SHOW_EVENTS: 'showEvents',
         RANGE_ICS: 'rangeIcs',
         CLEAR_EVENTS_CACHE: 'clearEventsCache',
         RUN_SCHEDULED_ICS_IMPORT: 'runScheduledIcsImport',
@@ -376,11 +376,29 @@
             let current = startOfMonthLocal(new Date());
             let selectedDayUtc = localMidnightTs(new Date());
 
+            function selectDay(dayTs) {
+                selectedDayUtc = dayTs;
+                const d = new Date(dayTs);
+                // eventCreate.js uses this day for new events.
+                document.dispatchEvent(new CustomEvent('mycalendar:daySelected', {
+                    detail: {year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate()},
+                }));
+            }
+
+            /** Moves the selection too: the day list can only show days of the loaded month. */
+            function showMonth(month) {
+                current = month;
+                const today = new Date();
+                const isCurrentMonth = month.getTime() === startOfMonthLocal(today).getTime();
+                selectDay(isCurrentMonth ? localMidnightTs(today) : month.getTime());
+            }
+
             let isPickerOpen = false;
             let pickerYear = null;
 
             // Events received for the current range of calendar grid (42 days)
             let gridEvents = [];
+            let gridEventsLoaded = false;
 
 
             // Local device TZ
@@ -504,7 +522,7 @@
 
             function getEventStatus(startUtc, endUtc, now) {
                 if (!Number.isFinite(startUtc) || !Number.isFinite(endUtc)) return 'past';
-                if (now < startUtc) return 'feature';
+                if (now < startUtc) return 'future';
                 if (now < endUtc) return 'ongoing';
                 return 'past';
             }
@@ -545,7 +563,7 @@
             function getGroupedLists(ul) {
                 return {
                     ongoing: ul.querySelector('[data-group-list="ongoing"]'),
-                    feature: ul.querySelector('[data-group-list="feature"]'),
+                    future: ul.querySelector('[data-group-list="future"]'),
                     past: ul.querySelector('[data-group-list="past"]'),
                     done: ul.querySelector('[data-group-list="done"]'),
                 };
@@ -628,6 +646,8 @@
 
             if (window.webviewApi?.onMessage) {
                 mcRegisterOnMessage(onPluginMessage);
+                // ensureBackendReady() must not register the same handler a second time.
+                window.__mcOnMessageRegistered = true;
             } else {
                 log('webviewApi.onMessage missing');
             }
@@ -636,6 +656,7 @@
             if (window.webviewApi?.postMessage) {
                 applyDebugUI();
                 postToPlugin({name: 'uiReady'});
+                window.__mcUiReadySent = true;
                 log('uiReady sent');
 
                 // Desktop/Mobile: panel can be hidden/shown without reloading the plugin backend.
@@ -875,6 +896,18 @@
                         drawMonth();
                     },
 
+                    // Sync runs every few minutes: update in place, without the loader or an empty grid.
+                    [MSG.REFRESH_EVENTS]: () => {
+                        // A month that is still loading gets fresh events anyway.
+                        if (rangeRequestTimer) return;
+                        refreshingInPlace = true;
+                        postToPlugin({
+                            name: 'requestRangeEvents',
+                            fromUtc: startOfCalendarGridLocal(current).getTime(),
+                            toUtc: endOfCalendarGridLocal(current).getTime(),
+                        });
+                    },
+
                     // --- ICS import complete (success or error) -> restart grid ---
                     [MSG.IMPORT_DONE]: handleImportCompletion,
                     [MSG.IMPORT_ERROR]: handleImportCompletion,
@@ -887,7 +920,13 @@
 
                     [MSG.RANGE_EVENTS]: () => {
                         log('got rangeEvents:', (msg.events || []).length);
-                        gridEvents = msg.events || [];
+                        const nextEvents = msg.events || [];
+                        // Repainting resets the scroll position of the day list, so skip it when nothing changed.
+                        const unchanged = refreshingInPlace && JSON.stringify(nextEvents) === JSON.stringify(gridEvents);
+                        refreshingInPlace = false;
+                        if (unchanged) return;
+                        gridEvents = nextEvents;
+                        gridEventsLoaded = true;
 
                         if (rangeRequestTimer) {
                             clearTimeout(rangeRequestTimer);
@@ -898,11 +937,6 @@
 
                         paintGrid();
                         renderDayEvents(selectedDayUtc);
-                    },
-
-                    [MSG.SHOW_EVENTS]: () => {
-                        log('got showEvents:', (msg.events || []).length);
-                        renderDayEvents(msg.dateUtc);
                     },
 
                     [MSG.RANGE_ICS]: () => {
@@ -919,10 +953,22 @@
                 b.className = 'mc-btn';
                 b.type = 'button';
                 b.title = title;
+                b.dataset.focusKey = title;
                 b.textContent = text;
                 b.addEventListener('click', onClick);
                 b.classList.add('mc-calendar-nav-btn');
                 return b;
+            }
+
+            /** Lets Tab reach a non-button element, and Enter or Space activate it. */
+            function makeKeyboardClickable(element) {
+                element.tabIndex = 0;
+                element.setAttribute('role', 'button');
+                element.addEventListener('keydown', (event) => {
+                    if (event.target !== element || (event.key !== 'Enter' && event.key !== ' ')) return;
+                    event.preventDefault();
+                    element.click();
+                });
             }
 
             function renderMonthYearPicker() {
@@ -970,8 +1016,10 @@
                         mBtn.classList.add('mc-active');
                     }
                     mBtn.textContent = name;
+                    mBtn.dataset.focusKey = `month-${idx}`;
+                    makeKeyboardClickable(mBtn);
                     mBtn.addEventListener('click', () => {
-                        current = new Date(pickerYear, idx, 1);
+                        showMonth(new Date(pickerYear, idx, 1));
                         isPickerOpen = false;
                         pickerYear = null;
                         drawMonth();
@@ -1005,24 +1053,26 @@
             function renderToolbar() {
                 const root = $toolbar();
                 if (!root) return;
+                // The toolbar is rebuilt on every action; keep the focus so that keys can be pressed repeatedly.
+                const focusKey = root.contains(document.activeElement) ? document.activeElement.dataset.focusKey : undefined;
                 root.innerHTML = '';
                 const wrap = document.createElement('div');
                 wrap.className = 'mc-toolbar-inner';
 
                 const btnPrev = button('‹', 'Previous month', () => {
                     isPickerOpen = false;
-                    current = addMonthsLocal(current, -1);
+                    showMonth(addMonthsLocal(current, -1));
                     drawMonth();
                 });
                 const btnToday = button('Today', 'Today', () => {
                     isPickerOpen = false;
                     current = startOfMonthLocal(new Date());
-                    selectedDayUtc = localMidnightTs(new Date());
+                    selectDay(localMidnightTs(new Date()));
                     drawMonth();
                 });
                 const btnNext = button('›', 'Next month', () => {
                     isPickerOpen = false;
-                    current = addMonthsLocal(current, +1);
+                    showMonth(addMonthsLocal(current, +1));
                     drawMonth();
                 });
 
@@ -1030,7 +1080,13 @@
                 const title = document.createElement('div');
                 title.className = 'mc-title';
                 title.id = 'mc-picker-trigger';
-                title.innerHTML = `${monthLabel(current)} <span class="mc-picker-arrow">▾</span>`;
+                const pickerButton = document.createElement('span');
+                pickerButton.className = 'mc-picker-button';
+                pickerButton.dataset.focusKey = 'picker';
+                pickerButton.setAttribute('aria-expanded', String(isPickerOpen));
+                pickerButton.innerHTML = `${monthLabel(current)} <span class="mc-picker-arrow" aria-hidden="true">▾</span>`;
+                makeKeyboardClickable(pickerButton); // the click bubbles to the title
+                title.appendChild(pickerButton);
                 title.addEventListener('click', (e) => {
                     e.stopPropagation();
                     isPickerOpen = !isPickerOpen;
@@ -1045,14 +1101,14 @@
                 wrap.appendChild(btnNext);
                 wrap.appendChild(title);
 
-                const btnClearCache = button('⟳', 'Clear events cache', () => {
+                const btnClearCache = button('⟳', 'Refresh calendar', () => {
                     isPickerOpen = false;
                     gridEvents = [];
                     setGridLoading(true);
                     postToPlugin({name: MSG.CLEAR_EVENTS_CACHE});
                 });
                 btnClearCache.classList.add('mc-cache-clear-btn');
-                btnClearCache.setAttribute('aria-label', 'Clear events cache');
+                btnClearCache.setAttribute('aria-label', 'Refresh calendar');
                 wrap.appendChild(btnClearCache);
 
                 if (uiSettings.scheduledIcsImportAvailable) {
@@ -1075,7 +1131,18 @@
                 }
 
                 root.appendChild(wrap);
+
+                if (focusKey) {
+                    const next = root.querySelector(`[data-focus-key="${focusKey}"]`) || root.querySelector('[data-focus-key="picker"]');
+                    next.focus({preventScroll: true});
+                }
             }
+
+            $toolbar()?.addEventListener('keydown', (event) => {
+                if (event.key !== 'Escape' || !isPickerOpen) return;
+                isPickerOpen = false;
+                renderToolbar();
+            });
 
             document.addEventListener('click', () => {
                 if (isPickerOpen) {
@@ -1085,6 +1152,8 @@
             });
 
             function drawMonth() {
+                refreshingInPlace = false;
+                gridEventsLoaded = false;
                 // We no longer skip if weekStart is missing; getWeekdayMeta/startOfCalendarGridLocal have defaults.
                 // This ensures the loader and toolbar are visible immediately.
                 renderToolbar();
@@ -1099,6 +1168,7 @@
             }
 
             let rangeRequestTimer = null;
+            let refreshingInPlace = false;
 
             function requestMonthRangeWithRetry(from, to) {
                 // First request
@@ -1131,6 +1201,7 @@
                 const todayTs = localMidnightTs(new Date());
                 const grid = $grid();
                 if (!grid) return;
+                const hadFocus = grid.contains(document.activeElement);
                 grid.innerHTML = '';
                 grid.classList.toggle('mc-show-week-numbers', !!uiSettings.showWeekNumbers);
 
@@ -1165,6 +1236,7 @@
 
                 const body = document.createElement('div');
                 body.className = 'mc-grid-body';
+                body.addEventListener('keydown', handleGridKey);
 
 
                 for (let i = 0; i < 42; i++) {
@@ -1194,8 +1266,12 @@
                     // from adjacent months shown in the 6-week grid).
                     if (cellTs < todayTs) cell.classList.add('mc-past');
 
-                    if (selectedDayUtc === cellTs) cell.classList.add('mc-selected');
-                    if (todayTs === cellTs) cell.classList.add('mc-today');
+                    if (todayTs === cellTs) {
+                        cell.classList.add('mc-today');
+                        cell.setAttribute('aria-current', 'date');
+                    }
+                    makeKeyboardClickable(cell);
+                    setCellLabel(cell, 0);
 
                     const n = document.createElement('div');
                     n.className = 'mc-daynum';
@@ -1203,13 +1279,8 @@
                     cell.appendChild(n);
 
                     cell.addEventListener('click', () => {
-                        selectedDayUtc = cellTs;
-                        postToPlugin({
-                            name: 'dateClick',
-                            dateUtc: selectedDayUtc,
-                            fromUtc: selectedDayUtc,
-                            toUtc: nextLocalMidnightTs(selectedDayUtc),
-                        });
+                        selectDay(cellTs);
+                        // The grid range is already loaded, so the day list needs no backend request.
                         renderDayEvents(selectedDayUtc);
                         paintSelection();
                     });
@@ -1218,33 +1289,67 @@
                 }
 
                 grid.appendChild(body);
+                paintSelection();
+                if (hadFocus) focusSelectedDay();
+            }
+
+            function setCellLabel(cell, eventCount) {
+                const date = new Date(Number(cell.dataset.utc))
+                    .toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+                cell.setAttribute('aria-label', eventCount ? `${date}, events: ${eventCount}` : date);
+            }
+
+            function focusSelectedDay() {
+                document.querySelector('#mc-grid .mc-cell.mc-selected')?.focus({preventScroll: true});
+            }
+
+            /** Arrow keys move the selected day, Page Up and Page Down change the month. */
+            function handleGridKey(event) {
+                if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+                const day = new Date(selectedDayUtc);
+                const dayStep = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[event.key];
+                const monthStep = {PageUp: -1, PageDown: 1}[event.key];
+                if (dayStep) {
+                    day.setDate(day.getDate() + dayStep);
+                } else if (monthStep) {
+                    const lastDay = new Date(day.getFullYear(), day.getMonth() + monthStep + 1, 0).getDate();
+                    day.setMonth(day.getMonth() + monthStep, Math.min(day.getDate(), lastDay));
+                } else {
+                    return;
+                }
+                event.preventDefault();
+
+                selectDay(localMidnightTs(day));
+                const isVisible = document.querySelector(`#mc-grid .mc-cell[data-utc="${selectedDayUtc}"]`);
+                if (isVisible && dayStep) {
+                    renderDayEvents(selectedDayUtc);
+                    paintSelection();
+                    focusSelectedDay();
+                } else {
+                    current = startOfMonthLocal(day);
+                    drawMonth();
+                }
             }
 
 
             function paintSelection() {
                 const body = document.querySelector('#mc-grid .mc-grid-body');
                 if (!body) return;
-                body.querySelectorAll('.mc-cell').forEach(c => c.classList.remove('mc-selected'));
+                body.querySelectorAll('.mc-cell').forEach((c) => {
+                    c.classList.remove('mc-selected');
+                    c.setAttribute('aria-pressed', 'false');
+                    c.tabIndex = -1; // Tab stops only at the selected day; arrows reach the others
+                });
                 const sel = body.querySelector(`.mc-cell[data-utc="${selectedDayUtc}"]`);
-                if (sel) sel.classList.add('mc-selected');
+                if (sel) {
+                    sel.classList.add('mc-selected');
+                    sel.setAttribute('aria-pressed', 'true');
+                    sel.tabIndex = 0;
+                }
             }
 
-            function fmtHM(ts, tz) {
-                try {
-                    // tz expected like "America/Toronto"
-                    if (tz) {
-                        return new Intl.DateTimeFormat(undefined, {
-                            timeZone: tz,
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            hour12: uiSettings.timeFormat === '12h',
-                        }).format(new Date(ts));
-                    }
-                } catch {
-                    // ignore invalid tz and fallback
-                }
-
-                // fallback: environment timezone
+            // Local time, like the grid, the order of the list and the timeline, even if the event has its own timezone.
+            function fmtHM(ts) {
                 return new Date(ts).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -1273,18 +1378,21 @@
                 const body = document.querySelector('#mc-grid .mc-grid-body');
                 if (!body) return;
 
-                // Clean the previous indicators
-                // body.querySelectorAll('.mc-bars').forEach(b => b.innerHTML = '');
-                // body.querySelectorAll('.mc-count').forEach(c => {
-                //     c.textContent = '';
-                //     c.style.display = 'none';
-                // });
+                // The grid may be repainted in place, so days that lost their events need clearing.
+                body.querySelectorAll('.mc-count').forEach((badge) => badge.remove());
+                body.querySelectorAll('.mc-has-events').forEach((cell) => {
+                    cell.classList.remove('mc-has-events');
+                    setCellLabel(cell, 0);
+                });
 
                 // Gather events by day (store per-day slices so multi-day events render correctly)
                 const byDay = new Map(); // dayStartTs (local midnight epoch ms) -> [{ ev, slice }]
+                const gridStart = startOfCalendarGridLocal(current).getTime();
+                const gridEnd = endOfCalendarGridLocal(current).getTime();
                 for (const ev of gridEvents) {
-                    const startDay = localMidnightTs(new Date(ev.startUtc));
-                    const endDay = localMidnightTs(new Date((ev.endUtc ?? ev.startUtc)));
+                    // Walk only visible days: an event may span years (e.g. a typo in the end date).
+                    const startDay = localMidnightTs(new Date(Math.max(ev.startUtc, gridStart)));
+                    const endDay = localMidnightTs(new Date(Math.min(ev.endUtc ?? ev.startUtc, gridEnd - 1)));
                     for (let ts = startDay; ts <= endDay; ts = nextLocalMidnightTs(ts)) {
                         const slice = sliceEventForDay(ev, ts);
                         if (!slice) continue;
@@ -1334,7 +1442,20 @@
                     // Counter in the upper right corner
                     badge.textContent = String(events.length);
                     badge.style.display = 'block';
+                    // Days without this class reserve the space of the counter in CSS.
+                    cell.classList.add('mc-has-events');
+                    setCellLabel(cell, events.length);
                 });
+            }
+
+            /** Describes the part of the event on the shown day, so a middle day of a long event is "All day" too. */
+            function getDayTimeLabel(slice, dayStartTs) {
+                // The last minute is optional: all-day events end 1 ms before midnight, hand-written ones often at 23:59.
+                const fillsDay = slice.startUtc <= dayStartTs && slice.endUtc >= nextLocalMidnightTs(dayStartTs) - 60 * 1000;
+                if (fillsDay) return 'All day';
+                return slice.endUtc !== slice.startUtc
+                    ? `${fmtHM(slice.startUtc)}–${fmtHM(slice.endUtc)}`
+                    : fmtHM(slice.startUtc);
             }
 
             function renderDayEvents(dayStartUtc) {
@@ -1348,7 +1469,7 @@
                 ul.dataset.dayStartUtc = String(dayStartUtc);
                 // const dayEndUtc = dayStartUtc + 24 * 3600 * 1000 - 1;
 
-                if (!Array.isArray(gridEvents) || gridEvents.length === 0) {
+                if (!gridEventsLoaded && gridEvents.length === 0) {
                     log('source EMPTY - gridEvents not ready yet');
                     return;
                 }
@@ -1389,7 +1510,7 @@
                 const doneList = doneSection.querySelector('.mc-day-events-group-list');
                 if (isGrouped) {
                     ul.appendChild(createGroupSection('Ongoing', 'ongoing'));
-                    ul.appendChild(createGroupSection('Feature', 'feature'));
+                    ul.appendChild(createGroupSection('Future', 'future'));
                     ul.appendChild(createGroupSection('Past', 'past'));
                 }
 
@@ -1401,18 +1522,13 @@
                     li.className = 'mc-event';
                     const color = document.createElement('span');
                     color.className = 'mc-color';
-                    color.style.background = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
+                    color.style.backgroundColor = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
                     const title = document.createElement('span');
                     title.className = 'mc-title';
                     title.textContent = ev.title || '(without a title)';
                     const t = document.createElement('span');
                     t.className = 'mc-time';
-                    const tz = ev.tz; // comes from plugin-side events
-                    const label = (slice.endUtc !== slice.startUtc)
-                        ? `${fmtHM(slice.startUtc, tz)}–${fmtHM(slice.endUtc, tz)}`
-                        : fmtHM(slice.startUtc, tz);
-
-                    t.textContent = label;
+                    t.textContent = getDayTimeLabel(slice, dayStartUtc);
                     li.appendChild(color);
                     li.appendChild(title);
 
@@ -1431,7 +1547,7 @@
 
                         const seg = document.createElement('div');
                         seg.className = 'mc-event-timeline-seg';
-                        seg.style.background = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
+                        seg.style.backgroundColor = ev.color || 'var(--mc-event-color, var(--mc-default-event-color))';
 
                         const startPct = clampPct(((slice.startUtc - dayStartUtc) / DAY) * 100);
                         const endPct = clampPct(((slice.endUtc - dayStartUtc) / DAY) * 100);
@@ -1448,6 +1564,8 @@
                     li.addEventListener('click', () => {
                         postToPlugin({name: 'openNote', id: ev.id});
                     });
+
+                    makeKeyboardClickable(li);
 
                     li.dataset.startUtc = String(slice.startUtc);
                     li.dataset.endUtc = String(slice.endUtc ?? slice.startUtc);
